@@ -4,11 +4,36 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
 OUTPUT_DIR = Path("reorder_subtitles_output")
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    """Captured result of running an external command."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+def run_command(command: Sequence[str]) -> CommandResult:
+    """Run *command* and capture its output."""
+    result = subprocess.run(  # noqa: S603 - arguments are data supplied by callers
+        command,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return CommandResult(
+        returncode=result.returncode,
+        stdout=result.stdout,
+        stderr=result.stderr,
+    )
 
 
 @dataclass(frozen=True)
@@ -65,7 +90,10 @@ def find_videos(directory: Path) -> list[Path]:
     )
 
 
-def probe_subtitles(path: Path) -> list[Track]:
+def probe_subtitles(
+    path: Path,
+    runner: Callable[[Sequence[str]], CommandResult] = run_command,
+) -> list[Track]:
     """Ask ffprobe for the subtitle tracks of *path* in stream order."""
     command = [
         "ffprobe",
@@ -80,12 +108,7 @@ def probe_subtitles(path: Path) -> list[Track]:
         str(path),
     ]
     try:
-        result = subprocess.run(  # noqa: S603 - fixed ffprobe argv, path is data
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = runner(command)
     except FileNotFoundError as exc:
         raise RuntimeError("ffprobe is required but was not found on PATH") from exc
     if result.returncode != 0:
@@ -107,11 +130,14 @@ def probe_subtitles(path: Path) -> list[Track]:
     return tracks
 
 
-def load_videos(directory: Path) -> list[VideoState]:
+def load_videos(
+    directory: Path,
+    runner: Callable[[Sequence[str]], CommandResult] = run_command,
+) -> list[VideoState]:
     """Probe every supported video in *directory* and build initial state."""
     videos: list[VideoState] = []
     for path in find_videos(directory):
-        tracks = probe_subtitles(path)
+        tracks = probe_subtitles(path, runner=runner)
         original = [TrackEntry(track=track, checked=True) for track in tracks]
         videos.append(
             VideoState(
@@ -137,13 +163,16 @@ def video_prompt(video: VideoState) -> str:
     return text
 
 
-def build_save_summary(videos: list[VideoState]) -> str:
+def build_save_summary(
+    videos: list[VideoState],
+    output_dir: Path = OUTPUT_DIR,
+) -> str:
     """Return the text that would be saved, without performing any I/O."""
     lines: list[str] = []
     for video in videos:
         if not video.changed:
             continue
-        destination = OUTPUT_DIR / video.path.name
+        destination = output_dir / video.path.name
         lines.append(f"{video.path} -> {destination}")
         kept = [entry.track for entry in video.committed if entry.checked]
         dropped = [entry.track for entry in video.committed if not entry.checked]
