@@ -1,19 +1,22 @@
 # AGENTS.md
 
-## Tools
+## Python tooling
 
-- Biome: https://biomejs.dev/reference/configuration/
-- Lychee: https://lychee.cli.rs/guides/config/
-- Prek: https://prek.j178.dev/llms.txt
+- pyinstrument: https://pyinstrument.readthedocs.io/en/stable/guide.html
 - Ruff: https://docs.astral.sh/ruff/llms.txt
 - ty: https://docs.astral.sh/ty/llms.txt
 - uv: https://docs.astral.sh/uv/llms.txt
 
-## Python Libraries
+## Python libraries
 
 - Pydantic: https://pydantic.dev/docs/validation/latest/llms.txt
-- pyinstrument: https://pyinstrument.readthedocs.io/en/stable/guide.html
 - Textual: https://textual.textualize.io/guide/
+
+## Code quality tooling
+
+- Biome: https://biomejs.dev/reference/configuration/
+- Lychee: https://lychee.cli.rs/guides/config/
+- Prek: https://prek.j178.dev/llms.txt
 
 ## Workflow
 
