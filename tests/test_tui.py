@@ -500,6 +500,42 @@ async def test_preview_cancels_stale_load_and_ignores_late_result(
     assert workspace.extraction_requests == [(movie, 1), (movie, 2)]
 
 
+async def test_preview_worker_survives_unexpected_extractor_error(
+    workspace: Workspace,
+) -> None:
+    """An unexpected extractor error becomes unavailable without killing previews."""
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+
+    async def extractor(_path: Path, stream_index: int) -> str:
+        """Fail unexpectedly on the first track and succeed on the second."""
+        if stream_index == 1:
+            raise RuntimeError("boom")
+        return "second"
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the video, trigger the error, then highlight the second track."""
+        await pilot.press("enter")
+        await pilot.pause()
+
+        preview = app.query_one(SubtitlePreview)
+        assert preview.text == "Preview unavailable: unexpected error: boom"
+        assert preview.border_title == "[1] subrip eng — English"
+
+        await pilot.press("down")
+        await pilot.pause()
+
+        assert preview.text == "second"
+        assert preview.border_title == "[2] subrip eng — Japanese"
+
+    await _run(await _load_videos(workspace), scenario, extractor=extractor)
+
+
 async def test_closing_editor_clears_preview_and_cancels_load(
     workspace: Workspace,
 ) -> None:
@@ -664,6 +700,28 @@ async def test_cancelling_preview_terminates_ffmpeg_process(
         assert app.query_one(SubtitlePreview).text == "second"
 
     await _run(await _load_videos(workspace), scenario, extractor=None)
+
+
+async def test_app_exit_waits_for_inflight_ffmpeg_cleanup(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exiting while ffmpeg runs waits for terminate and kill cleanup."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+    process = _FakeProcess(block=True, terminate_stalls=True)
+    commands = _install_fake_ffmpeg(monkeypatch, process)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Start a blocking extraction and exit the app with Ctrl+C."""
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert commands
+        assert app.query_one(SubtitlePreview).text == "Loading subtitles…"
+        await pilot.press("ctrl+c")
+
+    await _run(await _load_videos(workspace), scenario, extractor=None)
+    assert process.terminate_calls == 1
+    assert process.kill_calls == 1
 
 
 async def test_cancelling_preview_kills_ffmpeg_after_grace_period(
