@@ -14,10 +14,12 @@ Behaviour:
 - Enter on a video mounts and focuses a second SelectionList beneath it.
   Tracks are labelled ``[stream_index] codec language — title`` and all start
   checked (checked means "keep in output").
-- In the subtitle list: Space toggles a track, Ctrl+Up/Ctrl+Down reorders the
-  highlighted track (clamped at the ends, highlight follows the track), Enter
-  commits the video's new state, and Escape reverts to the snapshot taken when
-  the list was opened.
+- In the subtitle list: Up/Down or hovering highlights a track and previews its
+  raw SRT text in a read-only pane, extracted with ffmpeg after a short
+  debounce and cached for the app run (including failures). Space toggles a
+  track, Ctrl+Up/Ctrl+Down reorders the highlighted track (clamped at the ends,
+  highlight follows the track), Enter commits the video's new state, and
+  Escape reverts to the snapshot taken when the list was opened.
 - Escape on the video list opens a Save / Discard / Cancel modal.
   Save prints the planned output (no files are written yet); Discard exits
   without saving; Cancel returns to the app. If the committed state matches the
