@@ -1,5 +1,9 @@
 # reorder-subtitles
 
+> [!CAUTION]
+>
+> Disclaimer: this is a vibe-coded project! Also a toy project cause I only plan to use this once.
+
 A Textual TUI for reordering and toggling subtitle tracks in a flat folder of videos.
 
 It scans a directory for `.mkv`, `.mp4`, and `.webm` files, reads each file's subtitle tracks with
