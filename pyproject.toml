@@ -80,7 +80,6 @@ ignore = [
     "ERA001",  # commented code
     "F403",    # star imports
     "FIX",     # fixme / todo comments
-    "N818",    # Error suffix
     "PLR0913", # too many arguments
     "PLR0917", # too many positional arguments
     "PLR2004", # magic value comparisons
