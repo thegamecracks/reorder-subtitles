@@ -100,7 +100,7 @@ class Workspace:
             raise FileNotFoundError
         path = Path(command[-1]).resolve()
         if path not in self._responses:
-            raise AssertionError(f"unexpected ffprobe path: {path}")
+            pytest.fail(f"unexpected ffprobe path: {path}")
         response = self._responses[path]
         return FakeCommandResult(
             returncode=response.returncode,

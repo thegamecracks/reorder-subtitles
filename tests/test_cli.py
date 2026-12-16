@@ -15,7 +15,7 @@ from tests.conftest import Workspace
 
 def _unexpected_app(_videos: list[Any]) -> str | None:
     """Fail if the app is launched when it should not be."""
-    raise AssertionError("app should not have been launched")
+    pytest.fail("app should not have been launched")
 
 
 def _capture_videos(
