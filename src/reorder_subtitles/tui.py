@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import ClassVar, Literal
 
@@ -21,6 +22,14 @@ from ._core import (
     VideoCollection,
     track_label,
     video_prompt,
+)
+from ._ffmpeg import extract_subtitle_text
+from ._ffprobe import Track
+from ._preview import (
+    SubtitleExtractor,
+    SubtitleTextCache,
+    SubtitleTextLoaded,
+    SubtitleTextOutcome,
 )
 
 
@@ -123,6 +132,37 @@ class SubtitlePreview(TextArea):
         :param label: The display label of the highlighted subtitle track.
         """
         self.border_title = label
+
+    def clear_preview(self) -> None:
+        """Clear the preview pane and reset its border title."""
+        self.border_title = "Subtitle preview"
+        self.load_text("")
+
+    def show_loading(self, label: str) -> None:
+        """Show that *label*'s subtitle text is being loaded.
+
+        :param label: The display label of the highlighted subtitle track.
+        """
+        self.show_track(label)
+        self.load_text("Loading subtitles…")
+
+    def show_text(self, label: str, text: str) -> None:
+        """Show *label*'s extracted subtitle text.
+
+        :param label: The display label of the highlighted subtitle track.
+        :param text: The raw SRT subtitle text, possibly empty.
+        """
+        self.show_track(label)
+        self.load_text(text or "(no subtitle text)")
+
+    def show_unavailable(self, label: str, reason: str) -> None:
+        """Show why *label*'s subtitle text cannot be previewed.
+
+        :param label: The display label of the highlighted subtitle track.
+        :param reason: The concise failure reason.
+        """
+        self.show_track(label)
+        self.load_text(f"Preview unavailable: {reason}")
 
 
 class SubtitleList(SelectionList[int]):
@@ -327,14 +367,22 @@ class ReorderSubtitlesApp(App[str | None]):
     ]
     ESCAPE_TO_MINIMIZE = False  # let Escape reach app bindings
 
-    def __init__(self, videos: VideoCollection) -> None:
-        """Store the video collection to edit.
+    def __init__(
+        self,
+        videos: VideoCollection,
+        *,
+        extractor: SubtitleExtractor = extract_subtitle_text,
+    ) -> None:
+        """Store the video collection and subtitle text extractor.
 
         :param videos: The video collection to display and edit.
+        :param extractor: The async callable that extracts subtitle text.
         """
         super().__init__()
         self.collection = videos
+        self._subtitle_text_cache = SubtitleTextCache(extractor)
         self._editing_path: Path | None = None
+        self._preview_task: asyncio.Task[None] | None = None
 
     def compose(self) -> ComposeResult:
         """Show the video list, subtitle panel placeholder, and footer."""
@@ -368,7 +416,7 @@ class ReorderSubtitlesApp(App[str | None]):
         if subtitle_list := list(self.query(SubtitleList)):
             await subtitle_list[0].remove()
         self.query_one("#subtitle-content", Horizontal).display = False
-        self.query_one(SubtitlePreview).show_track("Subtitle preview")
+        self.query_one(SubtitlePreview).clear_preview()
         self.query_one("#subtitle-title", Label).update("")
         self._editing_path = None
 
@@ -396,7 +444,7 @@ class ReorderSubtitlesApp(App[str | None]):
         subtitle_list.focus()
 
     def on_track_highlighted(self, event: TrackHighlighted) -> None:
-        """Show the highlighted track's label in the preview title.
+        """Load and display the highlighted track's subtitle text.
 
         :param event: The track highlighted event.
         """
@@ -407,10 +455,46 @@ class ReorderSubtitlesApp(App[str | None]):
             (entry.track for entry in video.committed if entry.track.index == event.track_index),
             None,
         )
-        previews = list(self.query(SubtitlePreview))
-        if track is None or not previews:
+        if track is None:
             return
-        previews[0].show_track(track_label(track))
+        preview = self.query_one(SubtitlePreview)
+        label = track_label(track)
+        if (outcome := self._subtitle_text_cache.get(video.path, track)) is not None:
+            self._show_outcome(preview, label, outcome)
+            return
+        preview.show_loading(label)
+        self._preview_task = asyncio.create_task(
+            self._load_preview(video.path, track, label),
+        )
+
+    async def _load_preview(self, path: Path, track: Track, label: str) -> None:
+        """Extract *track*'s text and show it if *path* is still being edited.
+
+        :param path: The video file containing the track.
+        :param track: The subtitle track to extract.
+        :param label: The display label of the subtitle track.
+        """
+        outcome = await self._subtitle_text_cache.load(path, track)
+        if self._editing_path != path:
+            return
+        self._show_outcome(self.query_one(SubtitlePreview), label, outcome)
+
+    @staticmethod
+    def _show_outcome(
+        preview: SubtitlePreview,
+        label: str,
+        outcome: SubtitleTextOutcome,
+    ) -> None:
+        """Render *outcome* in *preview*.
+
+        :param preview: The preview pane to update.
+        :param label: The display label of the subtitle track.
+        :param outcome: The loaded or unavailable outcome.
+        """
+        if isinstance(outcome, SubtitleTextLoaded):
+            preview.show_text(label, outcome.text)
+        else:
+            preview.show_unavailable(label, outcome.reason)
 
     async def on_subtitle_list_committed(self, event: SubtitleListCommitted) -> None:
         """Remember the edited state for the current video.

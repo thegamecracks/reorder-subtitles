@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import pytest
 from textual.pilot import Pilot
@@ -38,12 +39,19 @@ def _load_videos(workspace: Workspace) -> VideoCollection:
     return captured[0]
 
 
+async def _empty_extractor(_path: Path, _stream_index: int) -> str:
+    """Return no subtitle text so tests without preview assertions stay hermetic."""
+    return ""
+
+
 def _run(
     videos: VideoCollection,
     scenario: Callable[[ReorderSubtitlesApp, Pilot], Awaitable[None]],
+    *,
+    extractor: Callable[[Path, int], Awaitable[str]] = _empty_extractor,
 ) -> ReorderSubtitlesApp:
     """Run the TUI with *scenario* under a test pilot and return the app."""
-    app = ReorderSubtitlesApp(videos)
+    app = ReorderSubtitlesApp(videos, extractor=extractor)
 
     async def run() -> None:
         """Execute the scenario inside a mounted app."""
@@ -161,7 +169,6 @@ def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
         assert not preview.has_focus
         assert app.query_one(SubtitleList).has_focus
         assert preview.border_title == "[1] subrip eng — English"
-        assert preview.text == ""
 
     _run(_load_videos(workspace), scenario)
 
@@ -195,6 +202,127 @@ def test_preview_title_follows_keyboard_and_mouse_highlight(
         assert preview.border_title == "Subtitle preview"
 
     _run(_load_videos(workspace), scenario)
+
+
+def test_preview_shows_raw_srt_for_highlighted_track(
+    workspace: Workspace,
+) -> None:
+    """Highlighting a track loads and shows its raw SRT text."""
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    first = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+    second = "1\n00:00:03,000 --> 00:00:04,000\nWorld\n"
+    workspace.subtitle_text("movie.mkv", 1, first)
+    workspace.subtitle_text("movie.mkv", 2, second)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the video and move between tracks."""
+        await pilot.press("enter")
+        await pilot.pause()
+
+        preview = app.query_one(SubtitlePreview)
+        assert preview.border_title == "[1] subrip eng — English"
+        assert preview.text == first
+
+        await pilot.press("down")
+        await pilot.pause()
+
+        assert preview.border_title == "[2] subrip eng — Japanese"
+        assert preview.text == second
+
+    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+
+
+def test_preview_caches_successes_and_failures(workspace: Workspace) -> None:
+    """Cached successes and failures display immediately on re-highlight."""
+    movie = workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    first = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+    workspace.subtitle_text("movie.mkv", 1, first)
+    workspace.subtitle_text(
+        "movie.mkv",
+        2,
+        returncode=1,
+        stderr="\nInvalid data\nmore detail\n",
+    )
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Visit both tracks twice and reopen the video."""
+        await pilot.press("enter")
+        await pilot.pause()
+        preview = app.query_one(SubtitlePreview)
+        assert preview.text == first
+
+        await pilot.press("down")
+        await pilot.pause()
+        assert preview.text == ("Preview unavailable: ffmpeg exited with status 1: Invalid data")
+
+        await pilot.press("up")
+        await pilot.pause()
+        assert preview.text == first
+
+        await pilot.press("down")
+        await pilot.pause()
+        assert preview.text.startswith("Preview unavailable:")
+
+        await pilot.press("escape", "enter")
+        await pilot.pause()
+        assert preview.text == first
+
+    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+    assert workspace.extraction_requests == [
+        (movie, 1),
+        (movie, 2),
+    ]
+
+
+def test_preview_shows_placeholder_for_empty_subtitle_text(
+    workspace: Workspace,
+) -> None:
+    """An empty extracted track shows a placeholder."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+    workspace.subtitle_text("movie.mkv", 1, "")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the video and check the empty preview."""
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.query_one(SubtitlePreview).text == "(no subtitle text)"
+
+    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+
+
+def test_preview_reports_bitmap_tracks_without_extracting(
+    workspace: Workspace,
+) -> None:
+    """Bitmap subtitle codecs are reported unavailable without invoking extraction."""
+    workspace.video(
+        "movie.mkv",
+        [workspace.stream(1, codec="hdmv_pgs_subtitle")],
+    )
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the video and inspect the bitmap track's preview."""
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.query_one(SubtitlePreview).text == (
+            "Preview unavailable: bitmap subtitles cannot be previewed"
+        )
+
+    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+    assert workspace.extraction_requests == []
 
 
 def test_opening_video_without_tracks_warns_and_keeps_editor_closed(

@@ -38,6 +38,23 @@ class FFprobeError(AppError):
         self.stderr = stderr
 
 
+class FFmpegError(AppError):
+    """ffmpeg exited with a failure status."""
+
+    def __init__(self, path: Path, *, returncode: int, stderr: str) -> None:
+        """Build the error for the failed extraction from *path*.
+
+        :param path: The video file that was read.
+        :param returncode: The non-zero exit status returned by ffmpeg.
+        :param stderr: The captured standard error output.
+        """
+        detail = stderr.strip() or f"exit status {returncode}"
+        super().__init__(f"ffmpeg failed for {path}: {detail}")
+        self.path = path
+        self.returncode = returncode
+        self.stderr = stderr
+
+
 class FFprobeInvalidDataError(AppError):
     """ffprobe returned output that could not be interpreted."""
 

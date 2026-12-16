@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from reorder_subtitles._errors import FFmpegError
 from reorder_subtitles._ffprobe import CommandResult
 
 
@@ -21,6 +23,16 @@ class ProbeResponse:
     stderr: str = ""
 
 
+@dataclass(frozen=True)
+class ExtractionResponse:
+    """Canned subtitle extraction result for one video track."""
+
+    text: str = ""
+    returncode: int = 0
+    stderr: str = ""
+    delay: float = 0.0
+
+
 class Workspace:
     """A temp directory whose dummy files map to fake ffprobe responses."""
 
@@ -29,6 +41,8 @@ class Workspace:
         self.root = root
         self.missing_ffprobe = False
         self._responses: dict[Path, ProbeResponse] = {}
+        self._extractions: dict[tuple[Path, int], ExtractionResponse] = {}
+        self.extraction_requests: list[tuple[Path, int]] = []
 
     @staticmethod
     def stream(
@@ -72,6 +86,41 @@ class Workspace:
             stderr=stderr,
         )
         return path
+
+    def subtitle_text(
+        self,
+        name: str,
+        stream_index: int,
+        text: str = "",
+        *,
+        returncode: int = 0,
+        stderr: str = "",
+        delay: float = 0.0,
+    ) -> None:
+        """Register a fake subtitle text extraction result for one track."""
+        path = self.root / name
+        self._extractions[(path, stream_index)] = ExtractionResponse(
+            text=text,
+            returncode=returncode,
+            stderr=stderr,
+            delay=delay,
+        )
+
+    async def extractor(self, path: Path, stream_index: int) -> str:
+        """Return the registered extraction result for *path* and *stream_index*."""
+        self.extraction_requests.append((path, stream_index))
+        if (path, stream_index) not in self._extractions:
+            pytest.fail(f"unexpected extraction: {path} track {stream_index}")
+        response = self._extractions[(path, stream_index)]
+        if response.delay:
+            await asyncio.sleep(response.delay)
+        if response.returncode != 0:
+            raise FFmpegError(
+                path,
+                returncode=response.returncode,
+                stderr=response.stderr,
+            )
+        return response.text
 
     def file(self, name: str) -> Path:
         """Create a non-video file."""
