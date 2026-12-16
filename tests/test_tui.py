@@ -467,7 +467,6 @@ def test_save_summary_reports_none_kept_when_all_tracks_dropped(
         await pilot.press("enter")
         await pilot.press("escape")
         await pilot.click("#save")
-        await pilot.pause()
 
     app = _run(_load_videos(workspace), scenario)
     assert app.return_value == (
@@ -513,7 +512,6 @@ def test_save_summary_lists_changed_videos_in_list_order(
 
         await pilot.press("escape")
         await pilot.click("#save")
-        await pilot.pause()
 
     app = _run(_load_videos(workspace), scenario)
     assert app.return_value == (
@@ -541,7 +539,6 @@ def test_discard_choice_returns_none(workspace: Workspace) -> None:
         await pilot.press("enter")
         await pilot.press("escape")
         await pilot.click("#discard")
-        await pilot.pause()
 
     app = _run(_load_videos(workspace), scenario)
     assert app.return_value is None
@@ -563,7 +560,6 @@ def test_cancel_choice_returns_to_app_and_focuses_video_list(
         assert isinstance(app.screen, ConfirmScreen)
 
         await pilot.click("#cancel")
-        await pilot.pause()
 
         assert not isinstance(app.screen, ConfirmScreen)
         assert app.query_one("#video-list", VideoList).has_focus
