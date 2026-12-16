@@ -43,6 +43,7 @@ source = ["src/"]
 
 [tool.pytest]
 addopts = ["--cov", "--cov-report=term"]
+anyio_mode = "auto"
 
 [tool.ruff]
 line-length = 100
