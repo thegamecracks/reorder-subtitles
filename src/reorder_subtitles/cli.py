@@ -35,9 +35,9 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from .core import VideoState, load_videos
-from .errors import AppError
-from .ffprobe import CommandResult, run_command
+from ._core import VideoState, load_videos
+from ._errors import AppError
+from ._ffprobe import CommandResult, run_command
 from .tui import ReorderSubtitlesApp
 
 

@@ -13,7 +13,7 @@ from textual.strip import Strip
 from textual.widgets import Button, Footer, Label, SelectionList
 from textual.widgets.selection_list import Selection
 
-from .core import (
+from ._core import (
     SubtitleDraft,
     TrackEntry,
     VideoState,

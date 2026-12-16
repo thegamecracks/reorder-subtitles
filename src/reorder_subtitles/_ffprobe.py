@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .errors import ExecutableNotFoundError, FFprobeError, FFprobeInvalidDataError
+from ._errors import ExecutableNotFoundError, FFprobeError, FFprobeInvalidDataError
 
 
 @dataclass(frozen=True)

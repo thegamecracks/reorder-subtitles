@@ -63,5 +63,6 @@ uv run ty check
 uv run pytest
 ```
 
-The implementation is split into `core.py` (subtitle discovery, probing, state, and formatting),
-`tui.py` (Textual widgets and app), and `cli.py` (argument parsing and entrypoint).
+The implementation is split into `_core.py` (subtitle discovery, state, and formatting),
+`_ffprobe.py` (ffprobe execution and wire validation), `_errors.py` (domain exceptions), `tui.py`
+(Textual widgets and app), and `cli.py` (argument parsing and entrypoint).

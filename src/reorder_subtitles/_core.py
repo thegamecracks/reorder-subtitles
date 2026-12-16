@@ -7,8 +7,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import InvalidDirectoryError, TrackMismatchError, TrackPositionError
-from .ffprobe import CommandResult, probe_streams, run_command
+from ._errors import InvalidDirectoryError, TrackMismatchError, TrackPositionError
+from ._ffprobe import CommandResult, probe_streams, run_command
 
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
 OUTPUT_DIR = Path("reorder_subtitles_output")
