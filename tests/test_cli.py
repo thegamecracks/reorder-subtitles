@@ -160,33 +160,52 @@ def test_cli_reports_ffprobe_failure_without_stderr_and_returns_one(
 
 
 @pytest.mark.parametrize(
-    ("stdout", "reason"),
+    ("stdout", "fragments"),
     [
         pytest.param(
             "not json",
-            "Expecting value: line 1 column 1 (char 0)",
+            ("1 validation error for FFprobePayload", "Invalid JSON"),
             id="invalid-json",
         ),
-        pytest.param("[]", "expected a JSON object", id="non-object-payload"),
+        pytest.param(
+            "[]",
+            ("1 validation error for FFprobePayload", "Input should be an object"),
+            id="non-object-payload",
+        ),
         pytest.param(
             json.dumps({"streams": None}),
-            "streams must be a list",
+            ("streams", "Input should be a valid array"),
             id="streams-null",
         ),
         pytest.param(
             json.dumps({"streams": ["bad"]}),
-            "stream must be an object",
+            ("streams.0", "Input should be an object"),
             id="stream-not-object",
         ),
         pytest.param(
             json.dumps({"streams": [{"codec_name": "subrip"}]}),
-            "stream missing index",
+            ("streams.0.index", "Field required"),
             id="missing-index",
         ),
         pytest.param(
             json.dumps({"streams": [{"index": "nope"}]}),
-            "invalid stream index",
+            ("streams.0.index", "Input should be a valid integer"),
             id="invalid-index",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"index": "3"}]}),
+            ("streams.0.index", "Input should be a valid integer"),
+            id="strict-index-string",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"index": 0, "codec_name": 5}]}),
+            ("streams.0.codec_name", "Input should be a valid string"),
+            id="strict-codec-name",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"index": 0, "tags": {"language": 5}}]}),
+            ("streams.0.tags.language", "Input should be a valid string"),
+            id="strict-tag-value",
         ),
     ],
 )
@@ -194,7 +213,7 @@ def test_cli_reports_malformed_ffprobe_output(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
     stdout: str,
-    reason: str,
+    fragments: tuple[str, ...],
 ) -> None:
     """Malformed ffprobe output becomes a clean CLI error."""
     movie = workspace.video("movie.mkv", stdout=stdout)
@@ -206,10 +225,41 @@ def test_cli_reports_malformed_ffprobe_output(
     )
     captured = capsys.readouterr()
 
-    assert (code, captured.out, captured.err) == (
-        1,
-        "",
-        f"error: ffprobe returned invalid data for {movie}: {reason}\n",
+    assert (code, captured.out) == (1, "")
+    assert captured.err.startswith(
+        f"error: ffprobe returned invalid data for {movie}: ",
+    )
+    for fragment in fragments:
+        assert fragment in captured.err
+
+
+def test_cli_passes_through_full_pydantic_validation_error(
+    workspace: Workspace,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The CLI embeds pydantic's full validation error text verbatim."""
+    movie = workspace.video(
+        "movie.mkv",
+        stdout=json.dumps({"streams": [{"index": "nope"}]}),
+    )
+
+    code = main(
+        [str(workspace.root)],
+        ffprobe_runner=workspace.runner,
+        run_app=_unexpected_app,
+    )
+    captured = capsys.readouterr()
+    lines = captured.err.splitlines()
+
+    assert (code, captured.out) == (1, "")
+    assert lines[0] == (
+        f"error: ffprobe returned invalid data for {movie}: 1 validation error for FFprobePayload"
+    )
+    assert lines[1] == "streams.0.index"
+    assert "Input should be a valid integer" in lines[2]
+    assert "input_value='nope'" in lines[2]
+    assert lines[3].startswith(
+        "    For further information visit https://errors.pydantic.dev/",
     )
 
 
