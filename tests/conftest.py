@@ -150,6 +150,12 @@ class Workspace:
         )
 
 
+@pytest.fixture(scope="module")
+def anyio_backend() -> str:
+    """Run async tests on AnyIO's asyncio backend only."""
+    return "asyncio"
+
+
 @pytest.fixture(autouse=True)
 def _fast_pilot_idle(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shorten Textual's idle-sleep granularity so pilot waits cost less."""
