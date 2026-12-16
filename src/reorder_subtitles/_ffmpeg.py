@@ -40,9 +40,28 @@ async def extract_subtitle_text(path: Path, stream_index: int) -> str:
     except FileNotFoundError as exc:
         raise ExecutableNotFoundError("ffmpeg") from exc
 
-    stdout, stderr = await process.communicate()
+    try:
+        stdout, stderr = await process.communicate()
+    except asyncio.CancelledError:
+        await _terminate(process)
+        raise
     text = stdout.decode("utf-8", errors="replace")
     error = stderr.decode("utf-8", errors="replace")
     if process.returncode != 0:
         raise FFmpegError(path, returncode=process.returncode or 1, stderr=error)
     return text
+
+
+async def _terminate(process: asyncio.subprocess.Process) -> None:
+    """Stop *process*, escalating from terminate to kill after a grace period.
+
+    :param process: The ffmpeg subprocess to stop.
+    """
+    if process.returncode is not None:
+        return
+    process.terminate()
+    try:
+        await asyncio.wait_for(process.wait(), timeout=1.0)
+    except TimeoutError:
+        process.kill()
+        await process.wait()

@@ -44,19 +44,93 @@ async def _empty_extractor(_path: Path, _stream_index: int) -> str:
     return ""
 
 
+class _FakeProcess:
+    """Minimal asyncio subprocess stand-in for ffmpeg process-boundary tests."""
+
+    def __init__(
+        self,
+        *,
+        stdout: bytes = b"",
+        stderr: bytes = b"",
+        returncode: int = 0,
+        block: bool = False,
+        terminate_stalls: bool = False,
+    ) -> None:
+        """Store canned output and behavior for the fake process."""
+        self._stdout = stdout
+        self._stderr = stderr
+        self._returncode = returncode
+        self._block = block
+        self._terminate_stalls = terminate_stalls
+        self.returncode: int | None = None
+        self.terminate_calls = 0
+        self.kill_calls = 0
+        self._exited = asyncio.Event()
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        """Return canned output, or block until cancelled."""
+        if self._block:
+            await asyncio.Event().wait()
+        self.returncode = self._returncode
+        self._exited.set()
+        return self._stdout, self._stderr
+
+    def terminate(self) -> None:
+        """Record termination and exit unless configured to stall."""
+        self.terminate_calls += 1
+        if not self._terminate_stalls:
+            self.returncode = -15
+            self._exited.set()
+
+    def kill(self) -> None:
+        """Record the kill and exit."""
+        self.kill_calls += 1
+        self.returncode = -9
+        self._exited.set()
+
+    async def wait(self) -> int:
+        """Wait until the process exits and return its code."""
+        await self._exited.wait()
+        assert self.returncode is not None
+        return self.returncode
+
+
+def _install_fake_ffmpeg(
+    monkeypatch: pytest.MonkeyPatch,
+    *processes: _FakeProcess,
+) -> list[tuple[str, ...]]:
+    """Replace asyncio subprocess creation with a sequence of fake processes."""
+    commands: list[tuple[str, ...]] = []
+    pending = list(processes)
+
+    async def create_subprocess_exec(
+        *command: str,
+        **_: object,
+    ) -> _FakeProcess:
+        """Record the ffmpeg command and return the next fake process."""
+        commands.append(command)
+        return pending.pop(0)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_subprocess_exec)
+    return commands
+
+
 def _run(
     videos: VideoCollection,
     scenario: Callable[[ReorderSubtitlesApp, Pilot], Awaitable[None]],
     *,
-    extractor: Callable[[Path, int], Awaitable[str]] = _empty_extractor,
+    extractor: Callable[[Path, int], Awaitable[str]] | None = _empty_extractor,
     preview_debounce: float = 0.0,
 ) -> ReorderSubtitlesApp:
     """Run the TUI with *scenario* under a test pilot and return the app."""
-    app = ReorderSubtitlesApp(
-        videos,
-        extractor=extractor,
-        preview_debounce=preview_debounce,
-    )
+    if extractor is None:
+        app = ReorderSubtitlesApp(videos, preview_debounce=preview_debounce)
+    else:
+        app = ReorderSubtitlesApp(
+            videos,
+            extractor=extractor,
+            preview_debounce=preview_debounce,
+        )
 
     async def run() -> None:
         """Execute the scenario inside a mounted app."""
@@ -462,6 +536,150 @@ def test_preview_reports_bitmap_tracks_without_extracting(
 
     _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == []
+
+
+def test_ffmpeg_extracts_mapped_stream_and_shows_raw_srt(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The default extractor runs ffmpeg for the track's stream and shows its SRT."""
+    movie = workspace.video("movie.mkv", [workspace.stream(5, title="English")])
+    raw = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+    process = _FakeProcess(stdout=raw)
+    commands = _install_fake_ffmpeg(monkeypatch, process)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the video and inspect the extracted preview."""
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.query_one(SubtitlePreview).text == raw.decode()
+        assert process.returncode == 0
+
+    _run(_load_videos(workspace), scenario, extractor=None)
+    assert commands == [
+        (
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            str(movie),
+            "-map",
+            "0:5",
+            "-f",
+            "srt",
+            "-",
+        ),
+    ]
+
+
+def test_ffmpeg_failure_shows_concise_unavailable_message(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing ffmpeg process becomes a concise preview error."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+    process = _FakeProcess(
+        stderr=b"\nInvalid data\nmore detail\n",
+        returncode=2,
+    )
+    _install_fake_ffmpeg(monkeypatch, process)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the video and inspect the failure message."""
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.query_one(SubtitlePreview).text == (
+            "Preview unavailable: ffmpeg exited with status 2: Invalid data"
+        )
+
+    _run(_load_videos(workspace), scenario, extractor=None)
+
+
+def test_missing_ffmpeg_shows_unavailable_message(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing ffmpeg executable becomes a clean preview error."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def create_subprocess_exec(
+        *_command: str,
+        **_: object,
+    ) -> _FakeProcess:
+        """Simulate ffmpeg missing from PATH."""
+        raise FileNotFoundError
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_subprocess_exec)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the video and inspect the missing-executable message."""
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.query_one(SubtitlePreview).text == (
+            "Preview unavailable: ffmpeg is required but was not found on PATH"
+        )
+
+    _run(_load_videos(workspace), scenario, extractor=None)
+
+
+def test_cancelling_preview_terminates_ffmpeg_process(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Changing the highlight terminates the previous ffmpeg process."""
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    first = _FakeProcess(block=True)
+    second = _FakeProcess(stdout=b"second")
+    _install_fake_ffmpeg(monkeypatch, first, second)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Start a blocking extraction, switch tracks, and check cleanup."""
+        await pilot.press("enter")
+        await pilot.pause(0.01)
+        assert app.query_one(SubtitlePreview).text == "Loading subtitles…"
+
+        await pilot.press("down")
+        await pilot.pause(0.05)
+
+        assert first.terminate_calls == 1
+        assert first.kill_calls == 0
+        assert app.query_one(SubtitlePreview).text == "second"
+
+    _run(_load_videos(workspace), scenario, extractor=None)
+
+
+def test_cancelling_preview_kills_ffmpeg_after_grace_period(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An ffmpeg process that ignores terminate is killed after the grace period."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+    process = _FakeProcess(block=True, terminate_stalls=True)
+    _install_fake_ffmpeg(monkeypatch, process)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Start a blocking extraction, close the editor, and wait for the kill."""
+        await pilot.press("enter")
+        await pilot.pause(0.01)
+
+        await pilot.press("escape")
+        await pilot.pause(1.1)
+
+        assert process.terminate_calls == 1
+        assert process.kill_calls == 1
+        assert app.query_one(SubtitlePreview).text == ""
+
+    _run(_load_videos(workspace), scenario, extractor=None)
 
 
 def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
