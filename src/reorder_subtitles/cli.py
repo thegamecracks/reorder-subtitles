@@ -35,13 +35,13 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from ._core import VideoState, load_videos
+from ._core import VideoCollection, load_videos
 from ._errors import AppError
 from ._ffprobe import CommandResult, run_command
 from .tui import ReorderSubtitlesApp
 
 
-def run_tui(videos: list[VideoState]) -> str | None:
+def run_tui(videos: VideoCollection) -> str | None:
     """Run the Textual app and return its planned output.
 
     :param videos: The video states to edit in the app.
@@ -55,7 +55,7 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     ffprobe_runner: Callable[[Sequence[str]], CommandResult] = run_command,
-    run_app: Callable[[list[VideoState]], str | None] = run_tui,
+    run_app: Callable[[VideoCollection], str | None] = run_tui,
 ) -> int:
     """Parse arguments, probe videos, and run the TUI.
 

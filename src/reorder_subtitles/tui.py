@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import ClassVar, Literal
 
 from textual.app import App, ComposeResult
@@ -16,8 +17,7 @@ from textual.widgets.selection_list import Selection
 from ._core import (
     SubtitleDraft,
     TrackEntry,
-    VideoState,
-    build_save_summary,
+    VideoCollection,
     video_prompt,
 )
 
@@ -25,16 +25,16 @@ from ._core import (
 class VideoListChosen(Message):
     """Posted when the user presses Enter on a video."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: Path) -> None:
         """Store the chosen video's path.
 
-        :param path: The string path of the chosen video.
+        :param path: The path of the chosen video.
         """
         super().__init__()
         self.path = path
 
 
-class VideoList(SelectionList[str]):
+class VideoList(SelectionList[Path]):
     """Video picker without checkboxes; Enter opens the highlighted video."""
 
     # SelectionList inherits OptionList's Enter -> "select" toggle, so override
@@ -256,15 +256,14 @@ class ReorderSubtitlesApp(App[str | None]):
     ]
     ESCAPE_TO_MINIMIZE = False  # let Escape reach app bindings
 
-    def __init__(self, videos: list[VideoState]) -> None:
-        """Store the video states to edit.
+    def __init__(self, videos: VideoCollection) -> None:
+        """Store the video collection to edit.
 
-        :param videos: The video states to display and edit.
+        :param videos: The video collection to display and edit.
         """
         super().__init__()
-        self.videos = videos
-        self._by_path = {str(video.path): video for video in videos}
-        self._editing: VideoState | None = None
+        self.collection = videos
+        self._editing_path: Path | None = None
 
     def compose(self) -> ComposeResult:
         """Show the video list, subtitle panel placeholder, and footer."""
@@ -273,7 +272,7 @@ class ReorderSubtitlesApp(App[str | None]):
             id="video-title",
         )
         yield VideoList(
-            *[Selection(video_prompt(video), str(video.path)) for video in self.videos],
+            *[Selection(video_prompt(video), video.path) for video in self.collection],
             id="video-list",
         )
         yield Label("", id="subtitle-title")
@@ -283,7 +282,7 @@ class ReorderSubtitlesApp(App[str | None]):
     def on_mount(self) -> None:
         """Focus the video list and highlight the first video."""
         video_list = self.query_one("#video-list", VideoList)
-        if self.videos:
+        if self.collection:
             video_list.highlighted = 0
         video_list.focus()
 
@@ -291,39 +290,24 @@ class ReorderSubtitlesApp(App[str | None]):
         """Return the video SelectionList."""
         return self.query_one("#video-list", VideoList)
 
-    def _refresh_video_prompt(self, video: VideoState) -> None:
-        """Update one video row's prompt after its state changes.
-
-        :param video: The updated video state.
-        """
-        video_list = self._video_list()
-        for index in range(len(video_list.options)):
-            selection = video_list.get_option_at_index(index)
-            if selection.value == str(video.path):
-                video_list.replace_option_prompt_at_index(
-                    index,
-                    video_prompt(video),
-                )
-                break
-
     def _close_subtitle_list(self) -> None:
         """Remove the subtitle editor and clear the editing state."""
         panel = self.query_one("#subtitle-panel", Container)
         panel.remove_children()
         self.query_one("#subtitle-title", Label).update("")
-        self._editing = None
+        self._editing_path = None
 
     def on_video_list_chosen(self, event: VideoListChosen) -> None:
         """Open the subtitle editor for the chosen video.
 
         :param event: The message containing the chosen video's path.
         """
-        video = self._by_path[event.path]
+        video = self.collection.get(event.path)
         if not video.committed:
             self.notify(f"{video.label} has no subtitle tracks", severity="warning")
             return
         self._close_subtitle_list()
-        self._editing = video
+        self._editing_path = video.path
         self.query_one("#subtitle-title", Label).update(
             f"Subtitles — {video.label}  "
             "(Space toggle · Ctrl+↑/↓ reorder · Enter confirm · Esc revert)",
@@ -339,16 +323,10 @@ class ReorderSubtitlesApp(App[str | None]):
 
         :param event: The message containing the committed track entries.
         """
-        if self._editing is None:
+        if self._editing_path is None:
             return
-        video = self._editing
-        updated = video.with_committed(event.entries)
-        self._by_path[str(updated.path)] = updated
-        for index, existing in enumerate(self.videos):
-            if existing.path == updated.path:
-                self.videos[index] = updated
-                break
-        self._refresh_video_prompt(updated)
+        index, updated = self.collection.commit(self._editing_path, event.entries)
+        self._video_list().replace_option_prompt_at_index(index, video_prompt(updated))
         self._close_subtitle_list()
         self._video_list().focus()
 
@@ -360,10 +338,6 @@ class ReorderSubtitlesApp(App[str | None]):
         self._close_subtitle_list()
         self._video_list().focus()
 
-    def _has_changes(self) -> bool:
-        """Whether any video's committed state differs from the original."""
-        return any(video.changed for video in self.videos)
-
     def action_force_exit(self) -> None:
         """Exit immediately, discarding all changes."""
         self.exit(None)
@@ -373,10 +347,10 @@ class ReorderSubtitlesApp(App[str | None]):
         if isinstance(self.screen, ConfirmScreen):
             self.screen.dismiss("cancel")
             return
-        if self._editing is not None:
+        if self._editing_path is not None:
             self._close_subtitle_list()
             self._video_list().focus()
-        if not self._has_changes():
+        if not self.collection.has_changes:
             self.exit(None)
             return
         self.push_screen(ConfirmScreen(), self._handle_confirm)
@@ -390,7 +364,7 @@ class ReorderSubtitlesApp(App[str | None]):
         :param result: The selected modal action, or ``None`` if dismissed.
         """
         if result == "save":
-            self.exit(build_save_summary(self.videos))
+            self.exit(self.collection.save_summary())
         elif result == "discard":
             self.exit(None)
         else:

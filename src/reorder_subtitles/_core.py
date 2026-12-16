@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -193,15 +193,101 @@ def probe_subtitles(
     return tracks
 
 
+class VideoCollection:
+    """Ordered video states keyed by path, with committed edit state."""
+
+    def __init__(self, videos: Iterable[VideoState]) -> None:
+        """Store *videos* in order and index them by path.
+
+        :param videos: The video states to store in display order.
+        """
+        self._videos = list(videos)
+        self._index_by_path = {video.path: index for index, video in enumerate(self._videos)}
+
+    def __iter__(self) -> Iterator[VideoState]:
+        """Iterate over the video states in order.
+
+        :returns: An iterator over the stored video states.
+        """
+        return iter(self._videos)
+
+    def __len__(self) -> int:
+        """Return the number of videos in the collection.
+
+        :returns: The count of stored video states.
+        """
+        return len(self._videos)
+
+    def get(self, path: Path) -> VideoState:
+        """Return the video state for *path*.
+
+        :param path: The path of the video to look up.
+        :returns: The video state stored for *path*.
+        :raises KeyError: If *path* is not in the collection.
+        """
+        return self._videos[self._index_by_path[path]]
+
+    def commit(
+        self,
+        path: Path,
+        entries: Sequence[TrackEntry],
+    ) -> tuple[int, VideoState]:
+        """Commit *entries* for the video at *path* and return its row.
+
+        :param path: The path of the video being committed.
+        :param entries: The ordered track entries to commit.
+        :returns: The video's index in the collection and its updated state.
+        :raises KeyError: If *path* is not in the collection.
+        :raises TrackMismatchError:
+            If *entries* does not contain exactly the same tracks as the original state.
+        """
+        index = self._index_by_path[path]
+        updated = self._videos[index].with_committed(entries)
+        self._videos[index] = updated
+        return index, updated
+
+    @property
+    def has_changes(self) -> bool:
+        """Whether any video's committed state differs from the original.
+
+        :returns: ``True`` if at least one video has changed, otherwise ``False``.
+        """
+        return any(video.changed for video in self._videos)
+
+    def save_summary(self, output_dir: Path = OUTPUT_DIR) -> str:
+        """Return the text that would be saved, without performing any I/O.
+
+        :param output_dir: The directory where saved videos would be written.
+        :returns: The human-readable save summary for changed videos.
+        """
+        lines: list[str] = []
+        for video in self._videos:
+            if not video.changed:
+                continue
+            destination = output_dir / video.path.name
+            lines.append(f"{video.path} -> {destination}")
+            kept = [entry.track for entry in video.committed if entry.checked]
+            dropped = [entry.track for entry in video.committed if not entry.checked]
+            lines.append("  subtitles (in order):")
+            if kept:
+                lines.extend(f"    {track.label()}" for track in kept)
+            else:
+                lines.append("    (none)")
+            if dropped:
+                lines.append("  dropped:")
+                lines.extend(f"    {track.label()}" for track in dropped)
+        return "\n".join(lines)
+
+
 def load_videos(
     directory: Path,
     runner: Callable[[Sequence[str]], CommandResult] = run_command,
-) -> list[VideoState]:
+) -> VideoCollection:
     """Probe every supported video in *directory* and build initial state.
 
     :param directory: The directory containing the video files.
     :param runner: The callable used to execute ffprobe commands.
-    :returns: The initial state for each discovered video.
+    :returns: The initial video collection for the discovered videos.
     :raises InvalidDirectoryError: If *directory* is not a directory.
     :raises AppError: If probing any video fails.
     """
@@ -216,7 +302,7 @@ def load_videos(
                 committed=original,
             ),
         )
-    return videos
+    return VideoCollection(videos)
 
 
 def video_prompt(video: VideoState) -> str:
@@ -234,32 +320,3 @@ def video_prompt(video: VideoState) -> str:
     if video.changed:
         text += " *"
     return text
-
-
-def build_save_summary(
-    videos: list[VideoState],
-    output_dir: Path = OUTPUT_DIR,
-) -> str:
-    """Return the text that would be saved, without performing any I/O.
-
-    :param videos: The video states to summarize.
-    :param output_dir: The directory where saved videos would be written.
-    :returns: The human-readable save summary for changed videos.
-    """
-    lines: list[str] = []
-    for video in videos:
-        if not video.changed:
-            continue
-        destination = output_dir / video.path.name
-        lines.append(f"{video.path} -> {destination}")
-        kept = [entry.track for entry in video.committed if entry.checked]
-        dropped = [entry.track for entry in video.committed if not entry.checked]
-        lines.append("  subtitles (in order):")
-        if kept:
-            lines.extend(f"    {track.label()}" for track in kept)
-        else:
-            lines.append("    (none)")
-        if dropped:
-            lines.append("  dropped:")
-            lines.extend(f"    {track.label()}" for track in dropped)
-    return "\n".join(lines)

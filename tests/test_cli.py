@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +13,7 @@ from reorder_subtitles.cli import main
 from tests.conftest import Workspace
 
 
-def _unexpected_app(_videos: list[Any]) -> str | None:
+def _unexpected_app(_videos: object) -> str | None:
     """Fail if the app is launched when it should not be."""
     pytest.fail("app should not have been launched")
 
@@ -25,7 +25,7 @@ def _capture_videos(
     """Run the CLI with an app stub that captures loaded videos."""
     captured: list[Any] = []
 
-    def run_app(videos: list[Any]) -> str | None:
+    def run_app(videos: Iterable[object]) -> str | None:
         """Capture the loaded videos and produce no output."""
         captured.extend(videos)
         return None
@@ -41,7 +41,7 @@ def test_cli_prints_app_result_and_returns_zero(
     """A successful run prints the app result and exits cleanly."""
     workspace.video("movie.mkv")
 
-    def run_app(_videos: list[Any]) -> str | None:
+    def run_app(_videos: object) -> str | None:
         """Return a canned save summary."""
         return "planned output"
 

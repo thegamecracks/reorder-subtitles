@@ -19,13 +19,13 @@ from reorder_subtitles.tui import (
 from tests.conftest import Workspace
 
 
-def _load_videos(workspace: Workspace) -> list[Any]:
+def _load_videos(workspace: Workspace) -> Any:  # noqa: ANN401
     """Load videos through the CLI seam so fixtures use real temp files."""
     captured: list[Any] = []
 
-    def run_app(videos: list[Any]) -> str | None:
-        """Capture the loaded videos and produce no output."""
-        captured.extend(videos)
+    def run_app(videos: object) -> str | None:
+        """Capture the loaded video collection and produce no output."""
+        captured.append(videos)
         return None
 
     code = main(
@@ -34,11 +34,11 @@ def _load_videos(workspace: Workspace) -> list[Any]:
         run_app=run_app,
     )
     assert code == 0
-    return captured
+    return captured[0]
 
 
 def _run(
-    videos: list[Any],
+    videos: Any,  # noqa: ANN401
     scenario: Callable[[ReorderSubtitlesApp, Pilot], Awaitable[None]],
 ) -> ReorderSubtitlesApp:
     """Run the TUI with *scenario* under a test pilot and return the app."""
