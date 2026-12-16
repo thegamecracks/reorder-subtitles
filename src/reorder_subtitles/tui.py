@@ -1,15 +1,4 @@
-"""Textual widgets, modal, and app for subtitle reordering.
-
-Textual notes for future agents:
-- SelectionList inherits OptionList's Enter -> "select" binding, which toggles
-  the highlighted option. Subclasses here override Enter (and Space on the
-  video list) via BINDINGS so those keys do not toggle unexpectedly.
-- ``App.ESCAPE_TO_MINIMIZE = False`` is needed so Escape reaches app bindings.
-- Swapping options uses clear_options()/add_options() and then restores
-  ``highlighted``; checked state is preserved via Selection(..., initial_state).
-- Tests were driven through herdr-core: start the app with ``hc run --bg ...``,
-  inspect with ``hc read <t>``, and send keys with ``hc keys <t> ...``.
-"""
+"""Textual widgets, modal, and app for subtitle reordering."""
 
 from __future__ import annotations
 
@@ -36,6 +25,8 @@ from .core import (
 class VideoList(SelectionList[str]):
     """Video picker without checkboxes; Enter opens the highlighted video."""
 
+    # SelectionList inherits OptionList's Enter -> "select" toggle, so override
+    # Enter (and Space here) via BINDINGS to keep them from toggling.
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("enter", "choose", "Edit subtitles"),
         Binding("space", "noop", show=False),
@@ -72,6 +63,7 @@ class VideoList(SelectionList[str]):
 class SubtitleList(SelectionList[int]):
     """Subtitle editor for one video: toggle, reorder, commit, or revert."""
 
+    # Override Enter so it commits instead of SelectionList's inherited toggle.
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("space", "toggle_track", "Toggle"),
         Binding("ctrl+up", "move_up", "Move Up"),
@@ -105,6 +97,8 @@ class SubtitleList(SelectionList[int]):
 
     def _rebuild(self, highlight: int) -> None:
         """Rebuild options from the draft and restore the highlight."""
+        # clear_options()/add_options() loses widget state; Selection's
+        # initial_state restores checked state, so restore only the highlight.
         self.clear_options()
         self.add_options(
             [
@@ -232,7 +226,7 @@ class ReorderSubtitlesApp(App[str | None]):
         Binding("escape", "request_exit", "Exit"),
         Binding("ctrl+c", "request_exit", "Exit", show=False),
     ]
-    ESCAPE_TO_MINIMIZE = False
+    ESCAPE_TO_MINIMIZE = False  # let Escape reach app bindings
 
     def __init__(self, videos: list[VideoState]) -> None:
         """Store the video states to edit."""

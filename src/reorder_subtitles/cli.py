@@ -24,16 +24,6 @@ Behaviour:
   original state, the app exits immediately without prompting. Any open,
   uncommitted subtitle list is discarded first.
 - Changed videos are marked with ``*`` in the video list.
-
-Textual notes for future agents:
-- SelectionList inherits OptionList's Enter -> "select" binding, which toggles
-  the highlighted option. Subclasses here override Enter (and Space on the
-  video list) via BINDINGS so those keys do not toggle unexpectedly.
-- ``App.ESCAPE_TO_MINIMIZE = False`` is needed so Escape reaches app bindings.
-- Swapping options uses clear_options()/add_options() and then restores
-  ``highlighted``; checked state is preserved via Selection(..., initial_state).
-- Tests were driven through herdr-core: start the app with ``hc run --bg ...``,
-  inspect with ``hc read <t>``, and send keys with ``hc keys <t> ...``.
 """
 
 from __future__ import annotations
