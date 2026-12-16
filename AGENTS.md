@@ -11,6 +11,7 @@
 
 ## Python Libraries
 
+- Pydantic: https://pydantic.dev/docs/validation/latest/llms.txt
 - pyinstrument: https://pyinstrument.readthedocs.io/en/stable/guide.html
 - Textual: https://textual.textualize.io/guide/
 
