@@ -11,6 +11,7 @@
 
 ## Python Libraries
 
+- pyinstrument: https://pyinstrument.readthedocs.io/en/stable/guide.html
 - Textual: https://textual.textualize.io/guide/
 
 ## Workflow

@@ -185,6 +185,46 @@ wheels = [
 ]
 
 [[package]]
+name = "pyinstrument"
+version = "5.1.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/18/b3990207a1f07fb6013a5fd21527d9a406faf792d91a3c8b0439b1d45810/pyinstrument-5.1.4.tar.gz", hash = "sha256:131c424866d4aba7cf758a5f355cbb34eee6112f0f67cfb3d167e52c54874acb", size = 270578, upload-time = "2026-11-27T19:44:16.087Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/44/b3/4fbca4d5ff74e357627a33dbb19a844a1eab87e5827b50423710866e4a17/pyinstrument-5.1.4-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:704547eba85b2c6a0f9e890ddfc7df08c59eb2245f4dc5a05f4ce284950280ad", size = 129540, upload-time = "2026-11-27T19:43:15.05Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/a6/3288d85f9ee8d87506b95f55979b67fe79b8173e4781621c35ab9fea8d8f/pyinstrument-5.1.4-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:c56425e1837dde6aa9161fc3929b4e9a182599294987d56c9ff3f503bcea17a9", size = 122283, upload-time = "2026-11-27T19:43:16.359Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/a2/8d201ff094d85709d74803dc81cefd771ca3b668dc0838d0d041c46f8e6a/pyinstrument-5.1.4-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:552e1cf8a23766c928a15202298a49f25c742981b1da3ba67aecbcc8b319f967", size = 149527, upload-time = "2026-11-27T19:43:18.087Z" },
+    { url = "https://files.pythonhosted.org/packages/ee/19/b268c6ab44344181f2cc0d1fb694537262ecdf203d27a6fa09b47bd24d6c/pyinstrument-5.1.4-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e9da2aa4fd73a30c73081a7a148147dfbf57d480f9c2f93289be8c68c7dfe3ab", size = 148142, upload-time = "2026-11-27T19:43:19.337Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/7a/886e422dd79cabea4772789faad1a4b9c811991323b161cd57192bc2c5f4/pyinstrument-5.1.4-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:e6c0052112eafc4fd861679108ca7163d8cfe60350b47b3013589aa2c2c7072e", size = 148141, upload-time = "2026-11-27T19:43:20.56Z" },
+    { url = "https://files.pythonhosted.org/packages/86/97/e8de17ac11ad00af5e424925551997bef41540c7846a384bddcefa0046b0/pyinstrument-5.1.4-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:d89b38eecd6e74c5ac700f21d2f08dffd7d40f08a2127fc8e63296ddc94ebdf9", size = 147638, upload-time = "2026-11-27T19:43:21.706Z" },
+    { url = "https://files.pythonhosted.org/packages/91/ed/bc72b2be4e0bda7c8d2cb87b444247a44bb52dbe71ed910f645260fe3b0c/pyinstrument-5.1.4-cp314-cp314-win32.whl", hash = "sha256:fc87a738f71102d7428baebc66d9b3cbdecdae7ef3a0415dacba962a442ecf89", size = 123710, upload-time = "2026-11-27T19:43:22.994Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/b7/fdabd98dc0ed900660abe9e1cd26f225638b493c28c5ea7f744706128c4d/pyinstrument-5.1.4-cp314-cp314-win_amd64.whl", hash = "sha256:6654ee25b7da4cc2eb724c9a62809ece86b65cdcced1ac9884284f1c8dde5992", size = 124689, upload-time = "2026-11-27T19:43:24.163Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/49/28a695161660967fa409a0396245f446b354b15f4cbb45964d7b72fbcc88/pyinstrument-5.1.4-cp314-cp314t-macosx_10_15_universal2.whl", hash = "sha256:abdee89638304aa47f0d3398b51c0dc447266feaa51c3fa3de4628bd6431ac18", size = 130493, upload-time = "2026-11-27T19:43:25.591Z" },
+    { url = "https://files.pythonhosted.org/packages/05/85/b4981367fae2abbd79a6e1b683c4b1650b3e0367a4154fe2f197c90f3f76/pyinstrument-5.1.4-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:55931e0d381632b876b56419f474cab09366b0e54f03a192b6bcf1f93b0fba89", size = 122718, upload-time = "2026-11-27T19:43:27.124Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/4a/a51381a8e549fc76d368a267e6056fcc93526d25660af01dd27df59cc15b/pyinstrument-5.1.4-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:129da1efb198a0fc21e1731c0f6ea59d3e7cd2efe8bd302b0e5ae8ce1729d0f4", size = 158651, upload-time = "2026-11-27T19:43:28.318Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/4f/74138cf06fac8fe884b9ce0cd7a9d50841a18cec3ce642856841ff98050f/pyinstrument-5.1.4-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:60292992aa286800415797fd8a58e88322efc754e619cfba7b7b1fd06a0f53d4", size = 155875, upload-time = "2026-11-27T19:43:29.537Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/f8/0d813a60476f57c1126b4db0e211886749ddad7c079c12f1d9bd1b3216aa/pyinstrument-5.1.4-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:cbb9d39f69c6becb6f9b2953d6ff894587e0dc46b2fa21a25c7028d4819f2ba2", size = 156231, upload-time = "2026-11-27T19:43:30.762Z" },
+    { url = "https://files.pythonhosted.org/packages/91/84/236649e1ff8594a150ff711082ec19873f1349852b8cd288b685edb4416b/pyinstrument-5.1.4-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:8b3e7668313168fdfa36ea04b07ecd30e20e7f7b2770be1dfa80b63f93de7a5b", size = 154477, upload-time = "2026-11-27T19:43:32.12Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/05/0dbc8e8129462be5dfa9c57dd58eca1fe5b621a028916f61430910796760/pyinstrument-5.1.4-cp314-cp314t-win32.whl", hash = "sha256:b108f69cb52e5c923d20031fc0a806d6a78c2d034d3af8e3779036d06af5b5b0", size = 124112, upload-time = "2026-11-27T19:43:33.399Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/82/6a50b4e21b9efaef0d36d77613cad257c05043d5741476400c5212b83733/pyinstrument-5.1.4-cp314-cp314t-win_amd64.whl", hash = "sha256:8f657b7295ef23df5c84ec231c9a4e2d91a3e1179a2ad9207a30ee35f5559676", size = 125088, upload-time = "2026-11-27T19:43:34.718Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/b2/b93bf8bd46fab3822bcdac1f2a55d4f45327f8fa2df8c4a215e2906fcc0a/pyinstrument-5.1.4-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:cc51d33e22091c6e37449ecbee1ba9d7f6e6ac40456a2ce82dd698f23d739cb0", size = 129528, upload-time = "2026-11-27T19:43:35.94Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/2b/9018bd390178f23d35cfe1355174cda5859b2613bda6ec5b93d9a75d1452/pyinstrument-5.1.4-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:78c351983c11d37d9bb349e66de2bf517de8431025a12b8c06e5e85160ae0d94", size = 122293, upload-time = "2026-11-27T19:43:37.266Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/6d/35a1e777c76224cd57c2d7cc9f20bd0c0488df3acf4491a796f836e0a60f/pyinstrument-5.1.4-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:552334d2d0947cf114c65e09ea32d00d3b0178199ea3eeb0ef8b41d938cfe0ca", size = 149788, upload-time = "2026-11-27T19:43:38.698Z" },
+    { url = "https://files.pythonhosted.org/packages/27/91/a8549515e0d46c6d21bd91e1bc99e7d176f6b0a0dde10fcf50516074f8bb/pyinstrument-5.1.4-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:30090c924724a933a45a5c762f9614b45d148232026e417b575b364b95338224", size = 148359, upload-time = "2026-11-27T19:43:39.921Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/a2/a1a6f6b4fd9a4ffad082c68f4e79c36620be98a7fa0c98108aa7f82bae28/pyinstrument-5.1.4-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:4bb5cea360ae96c69e1b7bea6b426f3e275e3e2c0fa386149aefcc28c000f525", size = 148350, upload-time = "2026-11-27T19:43:41.147Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/03/5474fdf5dd9f589fa8693c3d6dbe5b086943ed692e55eb6b131e0931ad31/pyinstrument-5.1.4-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:5a334c4368d6b7d45cc6391a3aa6ad8c1cf2045cca3a8877e3c9566824f727b2", size = 147797, upload-time = "2026-11-27T19:43:42.6Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/01/066c619eb4c656567b1e8f80a327b0f1cda91137d118156754f7a9853f61/pyinstrument-5.1.4-cp315-cp315-win32.whl", hash = "sha256:9b726eb828dd765bce706a1c9a958b75b783da834763a58b1656a1aa20687417", size = 123708, upload-time = "2026-11-27T19:43:43.751Z" },
+    { url = "https://files.pythonhosted.org/packages/af/80/d918d796a030e10d2df6281ec951a17a040ba31f12129316a41e76201b55/pyinstrument-5.1.4-cp315-cp315-win_amd64.whl", hash = "sha256:0bff40f69ceba39e85986c00fec2f39bc5e69edfc02e35ce2557502abbbaeee7", size = 124689, upload-time = "2026-11-27T19:43:44.977Z" },
+    { url = "https://files.pythonhosted.org/packages/80/b2/03458f33f165e19d3e47ce4e7f01cf5907e79a57fc561906cc475e3eb27a/pyinstrument-5.1.4-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:40e43963d9b703aced4118911180393321ac10130900eabeb7318ddd0df8c9a1", size = 130481, upload-time = "2026-11-27T19:43:46.268Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/50/c5d1cc919fbf9b3cf7ebba26c5123383554328c21165c4d83cadf87aaba3/pyinstrument-5.1.4-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:ff1f75f37691047d2f35d30fea62e8484c458c3c744761a8cc23d57f70285687", size = 122734, upload-time = "2026-11-27T19:43:47.453Z" },
+    { url = "https://files.pythonhosted.org/packages/88/9f/7558948fa00a3be956ec5aa824556c3f3c4d78c6cfc0543e2a1e260c4953/pyinstrument-5.1.4-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:32203d6b688fba824bd1ea403838fce014fd11a8385883d79bad23cc7b15545f", size = 158653, upload-time = "2026-11-27T19:43:48.67Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/b2/d35a666f51c44a71d92149b13bc36566973de4601537c9690d2ce633fcae/pyinstrument-5.1.4-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6ffce59f2692c2213e6ab928b82b2cdfcee2aca52a0387221836e42f8575b09c", size = 155890, upload-time = "2026-11-27T19:43:49.807Z" },
+    { url = "https://files.pythonhosted.org/packages/27/b7/316353b4726362d03dfe126ea19f2938fe59f3e33a3554f0bb02907511b0/pyinstrument-5.1.4-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:681c044ed04f92528ae4f5f062f9ad75523e7927b992e63edc6079bdc0f0bcb5", size = 156351, upload-time = "2026-11-27T19:43:51.082Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/90/cb26d1ee03ac61159aed520ef122e3df938b2838f218c5b21555b0cf6724/pyinstrument-5.1.4-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:379f301461a63ba3410cb2b8b6791464159125cab9a6ed80eec356fc28a96ce3", size = 154528, upload-time = "2026-11-27T19:43:52.237Z" },
+    { url = "https://files.pythonhosted.org/packages/05/08/942d471853b64b7ab4ffe850bdbfd0f25ad0428787850364ed4b34842524/pyinstrument-5.1.4-cp315-cp315t-win32.whl", hash = "sha256:f6032d3eb52d519d53eb749d5ab438e07389ae31aaf75b4a5470d66e0c1c70df", size = 124112, upload-time = "2026-11-27T19:43:53.451Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/40/915d053dd9bd2ab7d6a4df1c31fa0b6e336a329d5611702f32b5b9304c34/pyinstrument-5.1.4-cp315-cp315t-win_amd64.whl", hash = "sha256:e8711dd792a90d612881d34490b90a59a9e08ab08edfe23634b2c69ec97c1e17", size = 125073, upload-time = "2026-11-27T19:43:54.675Z" },
+]
+
+[[package]]
 name = "pytest"
 version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -225,6 +265,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "coverage" },
+    { name = "pyinstrument" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
@@ -237,6 +278,7 @@ requires-dist = [{ name = "textual", specifier = ">=8.2.8" }]
 [package.metadata.requires-dev]
 dev = [
     { name = "coverage", specifier = ">=7.18.0" },
+    { name = "pyinstrument", specifier = ">=5.1.4" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "ruff", specifier = ">=0.17.6" },
