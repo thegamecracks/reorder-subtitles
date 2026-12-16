@@ -10,8 +10,8 @@ from pathlib import Path
 import anyio
 import pytest
 
-from reorder_subtitles._errors import FFmpegError
-from reorder_subtitles._ffprobe import CommandResult
+from reorder_subtitles._errors import ExecutableNotFoundError, FFmpegError
+from reorder_subtitles._process import CommandResult
 
 
 @dataclass(frozen=True)
@@ -138,7 +138,7 @@ class Workspace:
     async def runner(self, command: Sequence[str]) -> CommandResult:
         """Return the registered ffprobe result for the probed path."""
         if self.missing_ffprobe:
-            raise FileNotFoundError
+            raise ExecutableNotFoundError("ffprobe")
         path = await anyio.to_thread.run_sync(Path(command[-1]).resolve)
         if path not in self._responses:
             pytest.fail(f"unexpected ffprobe path: {path}")
@@ -163,9 +163,9 @@ def _fast_pilot_idle(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _fast_ffmpeg_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Shorten ffmpeg's terminate-to-kill grace period so cleanup tests stay fast."""
-    monkeypatch.setattr("reorder_subtitles._ffmpeg._TERMINATE_GRACE_PERIOD", 0.01)
+def _fast_process_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shorten the terminate-to-kill grace period so cleanup tests stay fast."""
+    monkeypatch.setattr("reorder_subtitles._process._TERMINATE_GRACE_PERIOD", 0.01)
 
 
 @pytest.fixture

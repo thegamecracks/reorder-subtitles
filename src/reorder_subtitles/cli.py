@@ -41,7 +41,7 @@ import anyio
 
 from ._core import VideoCollection, load_videos
 from ._errors import AppError
-from ._ffprobe import CommandResult, run_command
+from ._process import CommandRunner, run_command
 from .tui import ReorderSubtitlesApp
 
 
@@ -58,7 +58,7 @@ async def run_tui(videos: VideoCollection) -> str | None:
 async def main(
     argv: Sequence[str] | None = None,
     *,
-    ffprobe_runner: Callable[[Sequence[str]], Awaitable[CommandResult]] = run_command,
+    ffprobe_runner: CommandRunner = run_command,
     run_app: Callable[[VideoCollection], Awaitable[str | None]] = run_tui,
 ) -> int:
     """Parse arguments, probe videos, and run the TUI.

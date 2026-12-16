@@ -1,38 +1,14 @@
-"""ffprobe command execution and validation of its wire format."""
+"""ffprobe wire validation and subtitle probing."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from anyio import run_process
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ._errors import ExecutableNotFoundError, FFprobeError, FFprobeInvalidDataError
-
-
-@dataclass(frozen=True)
-class CommandResult:
-    """Captured result of running an external command."""
-
-    returncode: int
-    stdout: str
-    stderr: str
-
-
-async def run_command(command: Sequence[str]) -> CommandResult:
-    """Run *command* and capture its output.
-
-    :param command: The command and arguments to execute.
-    :returns: The captured return code, standard output, and standard error.
-    """
-    result = await run_process(command, check=False)
-    return CommandResult(
-        returncode=result.returncode,
-        stdout=(result.stdout or b"").decode("utf-8", errors="replace"),
-        stderr=(result.stderr or b"").decode("utf-8", errors="replace"),
-    )
+from ._errors import FFprobeError, FFprobeInvalidDataError
+from ._process import CommandRunner, run_command
 
 
 @dataclass(frozen=True)
@@ -65,7 +41,7 @@ class FFprobePayload(BaseModel):
 
 async def probe_subtitles(
     path: Path,
-    runner: Callable[[Sequence[str]], Awaitable[CommandResult]] = run_command,
+    runner: CommandRunner = run_command,
 ) -> list[Track]:
     """Ask ffprobe for the subtitle tracks of *path* in stream order.
 
@@ -88,10 +64,7 @@ async def probe_subtitles(
         "json",
         str(path),
     ]
-    try:
-        result = await runner(command)
-    except FileNotFoundError as exc:
-        raise ExecutableNotFoundError("ffprobe") from exc
+    result = await runner(command)
     if result.returncode != 0:
         raise FFprobeError(path, returncode=result.returncode, stderr=result.stderr)
 

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from ._errors import InvalidDirectoryError, TrackMismatchError
-from ._ffprobe import CommandResult, Track, probe_subtitles, run_command
+from ._ffprobe import Track, probe_subtitles
+from ._process import CommandRunner, run_command
 
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
 OUTPUT_DIR = Path("reorder_subtitles_output")
@@ -170,7 +171,7 @@ class VideoCollection:
 
 async def load_videos(
     directory: Path,
-    runner: Callable[[Sequence[str]], Awaitable[CommandResult]] = run_command,
+    runner: CommandRunner = run_command,
 ) -> VideoCollection:
     """Probe every supported video in *directory* and build initial state.
 

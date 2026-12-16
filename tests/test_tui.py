@@ -9,8 +9,10 @@ import anyio
 import pytest
 from textual.pilot import Pilot
 
-from reorder_subtitles import _ffmpeg
+from reorder_subtitles import _process
 from reorder_subtitles._core import VideoCollection
+from reorder_subtitles._ffmpeg import extract_subtitle_text
+from reorder_subtitles._process import CommandResult, CommandRunner
 from reorder_subtitles.cli import main
 from reorder_subtitles.tui import (
     ConfirmScreen,
@@ -107,7 +109,7 @@ class _FakeProcess:
         return self.returncode
 
 
-def _install_fake_ffmpeg(
+def _install_fake_processes(
     monkeypatch: pytest.MonkeyPatch,
     *processes: _FakeProcess,
 ) -> list[tuple[str, ...]]:
@@ -119,12 +121,23 @@ def _install_fake_ffmpeg(
         command: Sequence[str],
         **_: object,
     ) -> _FakeProcess:
-        """Record the ffmpeg command and return the next fake process."""
+        """Record the command and return the next fake process."""
         commands.append(tuple(command))
         return pending.pop(0)
 
-    monkeypatch.setattr(_ffmpeg, "open_process", open_process)
+    monkeypatch.setattr(_process, "open_process", open_process)
     return commands
+
+
+def _ffmpeg_extractor(
+    runner: CommandRunner,
+) -> Callable[[Path, int], Awaitable[str]]:
+    """Bind *runner* to the real ffmpeg extractor for the TUI extractor seam."""
+
+    async def extract(path: Path, stream_index: int) -> str:
+        return await extract_subtitle_text(path, stream_index, runner=runner)
+
+    return extract
 
 
 async def _run(
@@ -595,24 +608,26 @@ async def test_preview_reports_bitmap_tracks_without_extracting(
 
 async def test_ffmpeg_extracts_mapped_stream_and_shows_raw_srt(
     workspace: Workspace,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The default extractor runs ffmpeg for the track's stream and shows its SRT."""
     movie = workspace.video("movie.mkv", [workspace.stream(5, title="English")])
-    raw = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n"
-    process = _FakeProcess(stdout=raw)
-    commands = _install_fake_ffmpeg(monkeypatch, process)
+    raw = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+    commands: list[tuple[str, ...]] = []
+
+    async def runner(command: Sequence[str]) -> CommandResult:
+        """Record the ffmpeg command and return canned subtitle text."""
+        commands.append(tuple(command))
+        return CommandResult(returncode=0, stdout=raw, stderr="")
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the video and inspect the extracted preview."""
         await pilot.press("enter")
         await pilot.pause()
 
-        assert app.query_one(SubtitlePreview).text == raw.decode()
-        assert process.returncode == 0
+        assert app.query_one(SubtitlePreview).text == raw
 
     videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=None)
+    await _run(videos, scenario, extractor=_ffmpeg_extractor(runner))
     assert commands == [
         (
             "ffmpeg",
@@ -632,15 +647,17 @@ async def test_ffmpeg_extracts_mapped_stream_and_shows_raw_srt(
 
 async def test_ffmpeg_failure_shows_concise_unavailable_message(
     workspace: Workspace,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failing ffmpeg process becomes a concise preview error."""
     workspace.video("movie.mkv", [workspace.stream(1)])
-    process = _FakeProcess(
-        stderr=b"\nInvalid data\nmore detail\n",
-        returncode=2,
-    )
-    _install_fake_ffmpeg(monkeypatch, process)
+
+    async def runner(_command: Sequence[str]) -> CommandResult:
+        """Return a failing ffmpeg result."""
+        return CommandResult(
+            returncode=2,
+            stdout="",
+            stderr="\nInvalid data\nmore detail\n",
+        )
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the video and inspect the failure message."""
@@ -652,7 +669,7 @@ async def test_ffmpeg_failure_shows_concise_unavailable_message(
         )
 
     videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=None)
+    await _run(videos, scenario, extractor=_ffmpeg_extractor(runner))
 
 
 async def test_missing_ffmpeg_shows_unavailable_message(
@@ -669,7 +686,7 @@ async def test_missing_ffmpeg_shows_unavailable_message(
         """Simulate ffmpeg missing from PATH."""
         raise FileNotFoundError
 
-    monkeypatch.setattr(_ffmpeg, "open_process", open_process)
+    monkeypatch.setattr(_process, "open_process", open_process)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the video and inspect the missing-executable message."""
@@ -698,7 +715,7 @@ async def test_cancelling_preview_terminates_ffmpeg_process(
     )
     first = _FakeProcess(block=True)
     second = _FakeProcess(stdout=b"second")
-    _install_fake_ffmpeg(monkeypatch, first, second)
+    _install_fake_processes(monkeypatch, first, second)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Start a blocking extraction, switch tracks, and check cleanup."""
@@ -724,7 +741,7 @@ async def test_app_exit_waits_for_inflight_ffmpeg_cleanup(
     """Exiting while ffmpeg runs waits for terminate and kill cleanup."""
     workspace.video("movie.mkv", [workspace.stream(1)])
     process = _FakeProcess(block=True, terminate_stalls=True)
-    commands = _install_fake_ffmpeg(monkeypatch, process)
+    commands = _install_fake_processes(monkeypatch, process)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Start a blocking extraction and exit the app with Ctrl+C."""
@@ -747,7 +764,7 @@ async def test_cancelling_preview_kills_ffmpeg_after_grace_period(
     """An ffmpeg process that ignores terminate is killed after the grace period."""
     workspace.video("movie.mkv", [workspace.stream(1)])
     process = _FakeProcess(block=True, terminate_stalls=True)
-    _install_fake_ffmpeg(monkeypatch, process)
+    _install_fake_processes(monkeypatch, process)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Start a blocking extraction, close the editor, and wait for the kill."""
