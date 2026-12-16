@@ -9,6 +9,7 @@
 
 ## Python libraries
 
+- AnyIO: https://anyio.readthedocs.io/en/stable/index.html
 - Pydantic: https://pydantic.dev/docs/validation/latest/llms.txt
 - Textual: https://textual.textualize.io/guide/
 
