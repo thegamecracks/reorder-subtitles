@@ -96,7 +96,6 @@ def test_startup_focuses_video_list_and_space_is_a_noop(
         ]
 
         await pilot.press("space")
-        await pilot.pause()
 
         assert len(app.query(SubtitleList)) == 0
         assert video_list.highlighted == 0
@@ -126,7 +125,6 @@ def test_opening_video_shows_tracks_labels_and_focus(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the video and inspect the subtitle list."""
         await pilot.press("enter")
-        await pilot.pause()
 
         subtitle_list = app.query_one(SubtitleList)
         assert subtitle_list.has_focus
@@ -162,7 +160,6 @@ def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
 
         monkeypatch.setattr(app, "notify", record)
         await pilot.press("enter")
-        await pilot.pause()
 
         assert notifications == [("empty.mkv has no subtitle tracks", "warning")]
         assert len(app.query(SubtitleList)) == 0
@@ -186,10 +183,8 @@ def test_committing_toggled_and_reordered_tracks_marks_video_changed(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Toggle, move, commit, and reopen the video."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("ctrl+down")
-        await pilot.pause()
 
         assert _subtitle_prompts(app) == [
             "[2] subrip eng — Japanese",
@@ -198,14 +193,12 @@ def test_committing_toggled_and_reordered_tracks_marks_video_changed(
         assert _selected_tracks(app) == [2]
 
         await pilot.press("enter")
-        await pilot.pause()
 
         assert len(app.query(SubtitleList)) == 0
         assert app.query_one("#video-list", VideoList).has_focus
         assert _video_prompts(app) == ["movie.mkv  (2 tracks) *"]
 
         await pilot.press("enter")
-        await pilot.pause()
 
         assert _subtitle_prompts(app) == [
             "[2] subrip eng — Japanese",
@@ -231,18 +224,15 @@ def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Make an uncommitted edit, cancel, and reopen."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("ctrl+down")
         await pilot.press("escape")
-        await pilot.pause()
 
         assert len(app.query(SubtitleList)) == 0
         assert app.query_one("#video-list", VideoList).has_focus
         assert _video_prompts(app) == ["movie.mkv  (2 tracks)"]
 
         await pilot.press("enter")
-        await pilot.pause()
 
         assert _subtitle_prompts(app) == [
             "[1] subrip eng — English",
@@ -268,21 +258,16 @@ def test_reopening_after_commit_reverts_to_committed_state(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Commit a toggle, reopen, edit, cancel, and reopen again."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
 
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("escape")
-        await pilot.pause()
 
         assert _video_prompts(app) == ["movie.mkv  (2 tracks) *"]
 
         await pilot.press("enter")
-        await pilot.pause()
 
         assert _selected_tracks(app) == [2]
 
@@ -304,21 +289,16 @@ def test_editing_back_to_original_clears_changed_mark(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Toggle off, commit, toggle back on, commit, and exit."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
         assert _video_prompts(app) == ["movie.mkv  (2 tracks) *"]
 
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
         assert _video_prompts(app) == ["movie.mkv  (2 tracks)"]
 
         await pilot.press("escape")
-        await pilot.pause()
 
     app = _run(_load_videos(workspace), scenario)
     assert app.return_value is None
@@ -340,13 +320,10 @@ def test_reorder_clamps_at_ends_and_follows_highlight(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Toggle a track and move it across both boundaries."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
-        await pilot.pause()
         assert _selected_tracks(app) == [2, 3]
 
         await pilot.press("ctrl+down")
-        await pilot.pause()
         assert _subtitle_prompts(app) == [
             "[2] subrip eng — B",
             "[1] subrip eng — A",
@@ -356,7 +333,6 @@ def test_reorder_clamps_at_ends_and_follows_highlight(
         assert _selected_tracks(app) == [2, 3]
 
         await pilot.press("ctrl+down")
-        await pilot.pause()
         assert _subtitle_prompts(app) == [
             "[2] subrip eng — B",
             "[3] subrip eng — C",
@@ -365,7 +341,6 @@ def test_reorder_clamps_at_ends_and_follows_highlight(
         assert app.query_one(SubtitleList).highlighted == 2
 
         await pilot.press("ctrl+down")
-        await pilot.pause()
         assert _subtitle_prompts(app) == [
             "[2] subrip eng — B",
             "[3] subrip eng — C",
@@ -374,7 +349,6 @@ def test_reorder_clamps_at_ends_and_follows_highlight(
         assert app.query_one(SubtitleList).highlighted == 2
 
         await pilot.press("ctrl+up")
-        await pilot.pause()
         assert _subtitle_prompts(app) == [
             "[2] subrip eng — B",
             "[1] subrip eng — A",
@@ -383,7 +357,6 @@ def test_reorder_clamps_at_ends_and_follows_highlight(
         assert app.query_one(SubtitleList).highlighted == 1
 
         await pilot.press("ctrl+up")
-        await pilot.pause()
         assert _subtitle_prompts(app) == [
             "[1] subrip eng — A",
             "[2] subrip eng — B",
@@ -392,7 +365,6 @@ def test_reorder_clamps_at_ends_and_follows_highlight(
         assert app.query_one(SubtitleList).highlighted == 0
 
         await pilot.press("ctrl+up")
-        await pilot.pause()
         assert app.query_one(SubtitleList).highlighted == 0
 
     _run(_load_videos(workspace), scenario)
@@ -410,10 +382,8 @@ def test_ctrl_c_discards_open_editor_and_exits_without_changes(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the editor, edit without committing, and press Ctrl+C."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("ctrl+c")
-        await pilot.pause()
 
     app = _run(_load_videos(workspace), scenario)
     assert app.return_value is None
@@ -429,17 +399,13 @@ def test_ctrl_c_discards_open_editor_and_committed_changes(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Commit a change on a.mkv, start editing b.mkv, then press Ctrl+C."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
 
         await pilot.press("down")
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("ctrl+c")
-        await pilot.pause()
 
     app = _run(_load_videos(workspace), scenario)
     assert app.return_value is None
@@ -461,22 +427,18 @@ def test_exit_with_changes_shows_modal_and_enter_saves(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Drop track 1, move it to the end, commit, exit, and save."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("ctrl+down")
         await pilot.press("ctrl+down")
         await pilot.press("enter")
-        await pilot.pause()
 
         await pilot.press("escape")
-        await pilot.pause()
 
         assert isinstance(app.screen, ConfirmScreen)
         assert app.focused is not None
         assert app.focused.id == "save"
 
         await pilot.press("enter")
-        await pilot.pause()
 
     app = _run(_load_videos(workspace), scenario)
     assert app.return_value == (
@@ -501,12 +463,9 @@ def test_save_summary_reports_none_kept_when_all_tracks_dropped(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Drop the only track, commit, exit, and click Save."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("escape")
-        await pilot.pause()
         await pilot.click("#save")
         await pilot.pause()
 
@@ -538,17 +497,13 @@ def test_save_summary_lists_changed_videos_in_list_order(
         """Change b.mkv first, then a.mkv, then save."""
         await pilot.press("down")
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
 
         await pilot.press("up")
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
 
         assert _video_prompts(app) == [
             "a.mkv  (1 track) *",
@@ -557,7 +512,6 @@ def test_save_summary_lists_changed_videos_in_list_order(
         ]
 
         await pilot.press("escape")
-        await pilot.pause()
         await pilot.click("#save")
         await pilot.pause()
 
@@ -583,12 +537,9 @@ def test_discard_choice_returns_none(workspace: Workspace) -> None:
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Make a change, exit with Escape, and click Discard."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("escape")
-        await pilot.pause()
         await pilot.click("#discard")
         await pilot.pause()
 
@@ -605,12 +556,9 @@ def test_cancel_choice_returns_to_app_and_focuses_video_list(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the modal and click Cancel."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("escape")
-        await pilot.pause()
 
         assert isinstance(app.screen, ConfirmScreen)
 
@@ -633,17 +581,13 @@ def test_modal_escape_cancels_without_exiting(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the modal and dismiss it with Escape."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
 
         await pilot.press("escape")
-        await pilot.pause()
         assert isinstance(app.screen, ConfirmScreen)
 
         await pilot.press("escape")
-        await pilot.pause()
         assert not isinstance(app.screen, ConfirmScreen)
         assert app.query_one("#video-list", VideoList).has_focus
 
@@ -657,17 +601,13 @@ def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> None:
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the modal and press Ctrl+C."""
         await pilot.press("enter")
-        await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
-        await pilot.pause()
 
         await pilot.press("escape")
-        await pilot.pause()
         assert isinstance(app.screen, ConfirmScreen)
 
         await pilot.press("ctrl+c")
-        await pilot.pause()
 
     app = _run(_load_videos(workspace), scenario)
     assert app.return_value is None
