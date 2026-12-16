@@ -162,6 +162,12 @@ def _fast_pilot_idle(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("textual._wait.SLEEP_GRANULARITY", 0.001)
 
 
+@pytest.fixture(autouse=True)
+def _fast_ffmpeg_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shorten ffmpeg's terminate-to-kill grace period so cleanup tests stay fast."""
+    monkeypatch.setattr("reorder_subtitles._ffmpeg._TERMINATE_GRACE_PERIOD", 0.01)
+
+
 @pytest.fixture
 def workspace(tmp_path: Path) -> Workspace:
     """Return a Workspace backed by tmp_path."""

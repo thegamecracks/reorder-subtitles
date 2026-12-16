@@ -11,6 +11,8 @@ from anyio.abc import ByteReceiveStream, Process
 
 from ._errors import ExecutableNotFoundError, FFmpegError
 
+_TERMINATE_GRACE_PERIOD = 1.0
+
 
 async def extract_subtitle_text(path: Path, stream_index: int) -> str:
     """Extract one subtitle track's raw SRT text with ffmpeg.
@@ -90,7 +92,7 @@ async def _terminate(process: Process) -> None:
     if process.returncode is not None:
         return
     process.terminate()
-    with anyio.move_on_after(1.0):
+    with anyio.move_on_after(_TERMINATE_GRACE_PERIOD):
         await process.wait()
     if process.returncode is None:
         process.kill()
