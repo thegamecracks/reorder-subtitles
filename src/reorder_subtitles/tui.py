@@ -372,17 +372,21 @@ class ReorderSubtitlesApp(App[str | None]):
         videos: VideoCollection,
         *,
         extractor: SubtitleExtractor = extract_subtitle_text,
+        preview_debounce: float = 0.15,
     ) -> None:
-        """Store the video collection and subtitle text extractor.
+        """Store the video collection, extractor, and preview debounce delay.
 
         :param videos: The video collection to display and edit.
         :param extractor: The async callable that extracts subtitle text.
+        :param preview_debounce: Seconds to wait before extracting uncached text.
         """
         super().__init__()
         self.collection = videos
         self._subtitle_text_cache = SubtitleTextCache(extractor)
+        self._preview_debounce = preview_debounce
         self._editing_path: Path | None = None
         self._preview_task: asyncio.Task[None] | None = None
+        self._preview_generation = 0
 
     def compose(self) -> ComposeResult:
         """Show the video list, subtitle panel placeholder, and footer."""
@@ -411,8 +415,20 @@ class ReorderSubtitlesApp(App[str | None]):
         """Return the video SelectionList."""
         return self.query_one("#video-list", VideoList)
 
+    def _cancel_preview_load(self) -> int:
+        """Cancel any pending preview load and return the new generation.
+
+        :returns: The incremented preview generation token.
+        """
+        self._preview_generation += 1
+        if self._preview_task is not None:
+            self._preview_task.cancel()
+            self._preview_task = None
+        return self._preview_generation
+
     async def _close_subtitle_list(self) -> None:
         """Remove the subtitle editor and clear the editing state."""
+        self._cancel_preview_load()
         if subtitle_list := list(self.query(SubtitleList)):
             await subtitle_list[0].remove()
         self.query_one("#subtitle-content", Horizontal).display = False
@@ -457,6 +473,10 @@ class ReorderSubtitlesApp(App[str | None]):
         )
         if track is None:
             return
+        previous_task = self._preview_task
+        if previous_task is not None:
+            previous_task.cancel()
+        generation = self._cancel_preview_load()
         preview = self.query_one(SubtitlePreview)
         label = track_label(track)
         if (outcome := self._subtitle_text_cache.get(video.path, track)) is not None:
@@ -464,18 +484,35 @@ class ReorderSubtitlesApp(App[str | None]):
             return
         preview.show_loading(label)
         self._preview_task = asyncio.create_task(
-            self._load_preview(video.path, track, label),
+            self._load_preview(video.path, track, label, generation, previous_task),
         )
 
-    async def _load_preview(self, path: Path, track: Track, label: str) -> None:
-        """Extract *track*'s text and show it if *path* is still being edited.
+    async def _load_preview(
+        self,
+        path: Path,
+        track: Track,
+        label: str,
+        generation: int,
+        previous_task: asyncio.Task[None] | None,
+    ) -> None:
+        """Extract *track*'s text and show it if it is still the current highlight.
 
         :param path: The video file containing the track.
         :param track: The subtitle track to extract.
         :param label: The display label of the subtitle track.
+        :param generation: The preview generation that requested this load.
+        :param previous_task: The cancelled load to wait for before extracting.
         """
+        if previous_task is not None:
+            await asyncio.gather(previous_task, return_exceptions=True)
+        if generation != self._preview_generation:
+            return
+        if self._preview_debounce > 0:
+            await asyncio.sleep(self._preview_debounce)
+        if generation != self._preview_generation:
+            return
         outcome = await self._subtitle_text_cache.load(path, track)
-        if self._editing_path != path:
+        if generation != self._preview_generation or self._editing_path != path:
             return
         self._show_outcome(self.query_one(SubtitlePreview), label, outcome)
 
@@ -516,8 +553,13 @@ class ReorderSubtitlesApp(App[str | None]):
         await self._close_subtitle_list()
         self._video_list().focus()
 
+    def on_unmount(self) -> None:
+        """Cancel any in-flight preview load when the app exits."""
+        self._cancel_preview_load()
+
     def action_force_exit(self) -> None:
         """Exit immediately, discarding all changes."""
+        self._cancel_preview_load()
         self.exit(None)
 
     async def action_request_exit(self) -> None:

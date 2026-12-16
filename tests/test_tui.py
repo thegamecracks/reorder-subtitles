@@ -49,9 +49,14 @@ def _run(
     scenario: Callable[[ReorderSubtitlesApp, Pilot], Awaitable[None]],
     *,
     extractor: Callable[[Path, int], Awaitable[str]] = _empty_extractor,
+    preview_debounce: float = 0.0,
 ) -> ReorderSubtitlesApp:
     """Run the TUI with *scenario* under a test pilot and return the app."""
-    app = ReorderSubtitlesApp(videos, extractor=extractor)
+    app = ReorderSubtitlesApp(
+        videos,
+        extractor=extractor,
+        preview_debounce=preview_debounce,
+    )
 
     async def run() -> None:
         """Execute the scenario inside a mounted app."""
@@ -299,6 +304,140 @@ def test_preview_shows_placeholder_for_empty_subtitle_text(
         await pilot.pause()
 
         assert app.query_one(SubtitlePreview).text == "(no subtitle text)"
+
+    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+
+
+def test_preview_debounces_highlight_changes(workspace: Workspace) -> None:
+    """Only the latest highlighted track is extracted after the debounce."""
+    movie = workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    workspace.subtitle_text("movie.mkv", 1, "first")
+    workspace.subtitle_text("movie.mkv", 2, "second")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open, highlight another track quickly, and wait out the debounce."""
+        await pilot.press("enter")
+        preview = app.query_one(SubtitlePreview)
+        assert preview.text == "Loading subtitles…"
+        assert workspace.extraction_requests == []
+
+        await pilot.press("down")
+        assert preview.text == "Loading subtitles…"
+        assert preview.border_title == "[2] subrip eng — Japanese"
+        assert workspace.extraction_requests == []
+
+        await pilot.pause(0.25)
+
+        assert preview.text == "second"
+        assert workspace.extraction_requests == [(movie, 2)]
+
+    _run(
+        _load_videos(workspace),
+        scenario,
+        extractor=workspace.extractor,
+        preview_debounce=0.2,
+    )
+
+
+def test_cached_preview_shows_immediately_without_debounce(
+    workspace: Workspace,
+) -> None:
+    """Re-highlighting a cached track bypasses the debounce and loading state."""
+    movie = workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    workspace.subtitle_text("movie.mkv", 1, "first")
+    workspace.subtitle_text("movie.mkv", 2, "second")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Load the first track, start the second, then return to the first."""
+        await pilot.press("enter")
+        await pilot.pause(0.25)
+        preview = app.query_one(SubtitlePreview)
+        assert preview.text == "first"
+
+        await pilot.press("down")
+        assert preview.text == "Loading subtitles…"
+
+        await pilot.press("up")
+        assert preview.text == "first"
+
+        await pilot.pause(0.25)
+        assert preview.text == "first"
+        assert workspace.extraction_requests == [(movie, 1)]
+
+    _run(
+        _load_videos(workspace),
+        scenario,
+        extractor=workspace.extractor,
+        preview_debounce=0.2,
+    )
+
+
+def test_preview_cancels_stale_load_and_ignores_late_result(
+    workspace: Workspace,
+) -> None:
+    """Changing the highlight cancels the previous extraction and keeps the latest."""
+    movie = workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    workspace.subtitle_text("movie.mkv", 1, "first", delay=0.1)
+    workspace.subtitle_text("movie.mkv", 2, "second", delay=0.01)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Start a slow extraction, switch tracks, and wait past both delays."""
+        await pilot.press("enter")
+        await pilot.pause(0.01)
+        preview = app.query_one(SubtitlePreview)
+        assert preview.text == "Loading subtitles…"
+
+        await pilot.press("down")
+        await pilot.pause(0.05)
+        assert preview.text == "second"
+        assert preview.border_title == "[2] subrip eng — Japanese"
+
+        await pilot.pause(0.15)
+        assert preview.text == "second"
+        assert preview.border_title == "[2] subrip eng — Japanese"
+
+    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+    assert workspace.extraction_requests == [(movie, 1), (movie, 2)]
+
+
+def test_closing_editor_clears_preview_and_cancels_load(
+    workspace: Workspace,
+) -> None:
+    """Closing the editor clears the preview and discards a pending extraction."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+    workspace.subtitle_text("movie.mkv", 1, "late", delay=0.2)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Start an extraction, close the editor, and wait past its delay."""
+        await pilot.press("enter")
+        await pilot.pause(0.01)
+        preview = app.query_one(SubtitlePreview)
+        assert preview.text == "Loading subtitles…"
+
+        await pilot.press("escape")
+        assert preview.text == ""
+        assert preview.border_title == "Subtitle preview"
+
+        await pilot.pause(0.25)
+        assert preview.text == ""
 
     _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
 
