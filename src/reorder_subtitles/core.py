@@ -2,52 +2,16 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import (
-    ExecutableNotFoundError,
-    FFprobeError,
-    FFprobeInvalidDataError,
-    InvalidDirectoryError,
-    TrackMismatchError,
-    TrackPositionError,
-)
+from .errors import InvalidDirectoryError, TrackMismatchError, TrackPositionError
+from .ffprobe import CommandResult, probe_streams, run_command
 
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
 OUTPUT_DIR = Path("reorder_subtitles_output")
-
-
-@dataclass(frozen=True)
-class CommandResult:
-    """Captured result of running an external command."""
-
-    returncode: int
-    stdout: str
-    stderr: str
-
-
-def run_command(command: Sequence[str]) -> CommandResult:
-    """Run *command* and capture its output.
-
-    :param command: The command and arguments to execute.
-    :returns: The captured return code, standard output, and standard error.
-    """
-    result = subprocess.run(  # noqa: S603 - arguments are data supplied by callers
-        command,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return CommandResult(
-        returncode=result.returncode,
-        stdout=result.stdout,
-        stderr=result.stderr,
-    )
 
 
 @dataclass(frozen=True)
@@ -55,9 +19,33 @@ class Track:
     """A subtitle stream discovered by ffprobe."""
 
     index: int
-    codec: str
-    language: str
-    title: str
+    codec_name: str | None
+    language_code: str | None
+    title_text: str | None
+
+    @property
+    def codec(self) -> str:
+        """Return the display codec, falling back to a placeholder.
+
+        :returns: The codec name or ``?`` when unknown.
+        """
+        return self.codec_name or "?"
+
+    @property
+    def language(self) -> str:
+        """Return the display language, falling back to undetermined.
+
+        :returns: The language code or ``und`` when unknown.
+        """
+        return self.language_code or "und"
+
+    @property
+    def title(self) -> str:
+        """Return the display title, falling back to an empty string.
+
+        :returns: The title or an empty string when unknown.
+        """
+        return self.title_text or ""
 
     def label(self) -> str:
         """Return the display label used in lists and the save summary.
@@ -190,52 +178,16 @@ def probe_subtitles(
     :raises FFprobeError: If ffprobe exits with an error.
     :raises FFprobeInvalidDataError: If ffprobe returns invalid data.
     """
-    command = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-select_streams",
-        "s",
-        "-show_entries",
-        "stream=index,codec_name:stream_tags=language,title",
-        "-of",
-        "json",
-        str(path),
-    ]
-    try:
-        result = runner(command)
-    except FileNotFoundError as exc:
-        raise ExecutableNotFoundError("ffprobe") from exc
-    if result.returncode != 0:
-        raise FFprobeError(path, returncode=result.returncode, stderr=result.stderr)
-
-    try:
-        payload = json.loads(result.stdout or "{}")
-    except json.JSONDecodeError as exc:
-        raise FFprobeInvalidDataError(path, str(exc)) from exc
-    if not isinstance(payload, dict):
-        raise FFprobeInvalidDataError(path, "expected a JSON object")
-    streams = payload.get("streams", [])
-    if not isinstance(streams, list):
-        raise FFprobeInvalidDataError(path, "streams must be a list")
-
+    payload = probe_streams(path, runner=runner)
     tracks: list[Track] = []
-    for stream in streams:
-        if not isinstance(stream, dict):
-            raise FFprobeInvalidDataError(path, "stream must be an object")
-        if "index" not in stream:
-            raise FFprobeInvalidDataError(path, "stream missing index")
-        try:
-            index = int(stream["index"])
-        except (TypeError, ValueError) as exc:
-            raise FFprobeInvalidDataError(path, "invalid stream index") from exc
-        tags = stream.get("tags") or {}
+    for stream in payload.streams:
+        tags = stream.tags or {}
         tracks.append(
             Track(
-                index=index,
-                codec=str(stream.get("codec_name") or "?"),
-                language=str(tags.get("language") or "und"),
-                title=str(tags.get("title") or ""),
+                index=stream.index,
+                codec_name=stream.codec_name,
+                language_code=tags.get("language"),
+                title_text=tags.get("title"),
             ),
         )
     return tracks

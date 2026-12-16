@@ -1,0 +1,96 @@
+"""ffprobe command execution and validation of its wire format."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .errors import ExecutableNotFoundError, FFprobeError, FFprobeInvalidDataError
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    """Captured result of running an external command."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+def run_command(command: Sequence[str]) -> CommandResult:
+    """Run *command* and capture its output.
+
+    :param command: The command and arguments to execute.
+    :returns: The captured return code, standard output, and standard error.
+    """
+    result = subprocess.run(  # noqa: S603 - arguments are data supplied by callers
+        command,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return CommandResult(
+        returncode=result.returncode,
+        stdout=result.stdout,
+        stderr=result.stderr,
+    )
+
+
+class FFprobeStream(BaseModel):
+    """One subtitle stream object from ffprobe's JSON output."""
+
+    model_config = ConfigDict(strict=True)
+
+    index: int
+    codec_name: str | None = None
+    tags: dict[str, str] | None = None
+
+
+class FFprobePayload(BaseModel):
+    """The top-level JSON object returned by ffprobe."""
+
+    model_config = ConfigDict(strict=True)
+
+    streams: list[FFprobeStream] = Field(default_factory=list)
+
+
+def probe_streams(
+    path: Path,
+    runner: Callable[[Sequence[str]], CommandResult] = run_command,
+) -> FFprobePayload:
+    """Ask ffprobe for the subtitle streams of *path* and validate its output.
+
+    :param path: The video file to probe.
+    :param runner: The callable used to execute the ffprobe command.
+    :returns: The validated ffprobe payload in stream order.
+    :raises ExecutableNotFoundError: If ffprobe is not found on PATH.
+    :raises FFprobeError: If ffprobe exits with an error.
+    :raises FFprobeInvalidDataError: If ffprobe returns invalid data.
+    """
+    command = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "s",
+        "-show_entries",
+        "stream=index,codec_name:stream_tags=language,title",
+        "-of",
+        "json",
+        str(path),
+    ]
+    try:
+        result = runner(command)
+    except FileNotFoundError as exc:
+        raise ExecutableNotFoundError("ffprobe") from exc
+    if result.returncode != 0:
+        raise FFprobeError(path, returncode=result.returncode, stderr=result.stderr)
+
+    try:
+        return FFprobePayload.model_validate_json(result.stdout or "{}")
+    except ValidationError as exc:
+        raise FFprobeInvalidDataError(path, str(exc)) from exc
