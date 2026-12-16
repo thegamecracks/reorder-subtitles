@@ -18,3 +18,7 @@ its loading/unavailable state. _Avoid_: subtitle pane, text area
 
 **Subtitle text cache**: The app-lifetime mapping from a subtitle track (video path and stream
 index) to its subtitle text or cached extraction failure. _Avoid_: session cache, preview cache
+
+**Subtitle preview loader**: The app-lifetime module that resolves a highlighted **Subtitle track**
+into **Subtitle text** or an unavailable outcome for the **Subtitle preview**, owning the **Subtitle
+text cache**. _Avoid_: preview service, preview manager

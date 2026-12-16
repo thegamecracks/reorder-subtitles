@@ -73,5 +73,5 @@ uv run pytest
 
 The implementation is split into `_core.py` (video discovery, state, and formatting), `_ffprobe.py`
 (ffprobe execution, wire validation, and subtitle probing), `_ffmpeg.py` (subtitle text extraction),
-`_preview.py` (subtitle text outcomes and cache), `_errors.py` (domain exceptions), `tui.py`
-(Textual widgets and app), and `cli.py` (argument parsing and entrypoint).
+`_preview.py` (subtitle preview loading, outcomes, and cache), `_errors.py` (domain exceptions),
+`tui.py` (Textual widgets and app), and `cli.py` (argument parsing and entrypoint).
