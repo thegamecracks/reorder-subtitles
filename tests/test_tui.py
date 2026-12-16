@@ -202,7 +202,8 @@ async def test_startup_focuses_video_list_and_space_is_a_noop(
             "c.mkv  (1 track)",
         ]
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_opening_video_shows_tracks_labels_and_focus(
@@ -231,7 +232,8 @@ async def test_opening_video_shows_tracks_labels_and_focus(
             "[3] ass jpn",
         ]
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
@@ -257,7 +259,8 @@ async def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
         assert app.query_one(SubtitleList).has_focus
         assert preview.border_title == "[1] subrip eng — English"
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_preview_title_follows_keyboard_and_mouse_highlight(
@@ -288,7 +291,8 @@ async def test_preview_title_follows_keyboard_and_mouse_highlight(
         assert len(app.query(SubtitleList)) == 0
         assert preview.border_title == "Subtitle preview"
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_preview_shows_raw_srt_for_highlighted_track(
@@ -322,7 +326,8 @@ async def test_preview_shows_raw_srt_for_highlighted_track(
         assert preview.border_title == "[2] subrip eng — Japanese"
         assert preview.text == second
 
-    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=workspace.extractor)
 
 
 async def test_preview_caches_successes_and_failures(workspace: Workspace) -> None:
@@ -366,7 +371,8 @@ async def test_preview_caches_successes_and_failures(workspace: Workspace) -> No
         await pilot.pause()
         assert preview.text == first
 
-    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == [
         (movie, 1),
         (movie, 2),
@@ -387,7 +393,8 @@ async def test_preview_shows_placeholder_for_empty_subtitle_text(
 
         assert app.query_one(SubtitlePreview).text == "(no subtitle text)"
 
-    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=workspace.extractor)
 
 
 async def test_preview_debounces_highlight_changes(workspace: Workspace) -> None:
@@ -496,7 +503,8 @@ async def test_preview_cancels_stale_load_and_ignores_late_result(
         assert preview.text == "second"
         assert preview.border_title == "[2] subrip eng — Japanese"
 
-    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == [(movie, 1), (movie, 2)]
 
 
@@ -533,7 +541,8 @@ async def test_preview_worker_survives_unexpected_extractor_error(
         assert preview.text == "second"
         assert preview.border_title == "[2] subrip eng — Japanese"
 
-    await _run(await _load_videos(workspace), scenario, extractor=extractor)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=extractor)
 
 
 async def test_closing_editor_clears_preview_and_cancels_load(
@@ -557,7 +566,8 @@ async def test_closing_editor_clears_preview_and_cancels_load(
         await pilot.pause(0.25)
         assert preview.text == ""
 
-    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=workspace.extractor)
 
 
 async def test_preview_reports_bitmap_tracks_without_extracting(
@@ -578,7 +588,8 @@ async def test_preview_reports_bitmap_tracks_without_extracting(
             "Preview unavailable: bitmap subtitles cannot be previewed"
         )
 
-    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == []
 
 
@@ -600,7 +611,8 @@ async def test_ffmpeg_extracts_mapped_stream_and_shows_raw_srt(
         assert app.query_one(SubtitlePreview).text == raw.decode()
         assert process.returncode == 0
 
-    await _run(await _load_videos(workspace), scenario, extractor=None)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=None)
     assert commands == [
         (
             "ffmpeg",
@@ -639,7 +651,8 @@ async def test_ffmpeg_failure_shows_concise_unavailable_message(
             "Preview unavailable: ffmpeg exited with status 2: Invalid data"
         )
 
-    await _run(await _load_videos(workspace), scenario, extractor=None)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=None)
 
 
 async def test_missing_ffmpeg_shows_unavailable_message(
@@ -667,7 +680,8 @@ async def test_missing_ffmpeg_shows_unavailable_message(
             "Preview unavailable: ffmpeg is required but was not found on PATH"
         )
 
-    await _run(await _load_videos(workspace), scenario, extractor=None)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=None)
 
 
 async def test_cancelling_preview_terminates_ffmpeg_process(
@@ -699,7 +713,8 @@ async def test_cancelling_preview_terminates_ffmpeg_process(
         assert first.kill_calls == 0
         assert app.query_one(SubtitlePreview).text == "second"
 
-    await _run(await _load_videos(workspace), scenario, extractor=None)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=None)
 
 
 async def test_app_exit_waits_for_inflight_ffmpeg_cleanup(
@@ -719,7 +734,8 @@ async def test_app_exit_waits_for_inflight_ffmpeg_cleanup(
         assert app.query_one(SubtitlePreview).text == "Loading subtitles…"
         await pilot.press("ctrl+c")
 
-    await _run(await _load_videos(workspace), scenario, extractor=None)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=None)
     assert process.terminate_calls == 1
     assert process.kill_calls == 1
 
@@ -745,7 +761,8 @@ async def test_cancelling_preview_kills_ffmpeg_after_grace_period(
         assert process.kill_calls == 1
         assert app.query_one(SubtitlePreview).text == ""
 
-    await _run(await _load_videos(workspace), scenario, extractor=None)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario, extractor=None)
 
 
 async def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
@@ -775,7 +792,8 @@ async def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
         assert len(app.query(SubtitleList)) == 0
         assert app.query_one("#video-list", VideoList).has_focus
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
@@ -814,7 +832,8 @@ async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
         ]
         assert _selected_tracks(app) == [2]
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
@@ -845,7 +864,8 @@ async def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
         ]
         assert _selected_tracks(app) == [1, 2]
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_reopening_after_commit_reverts_to_committed_state(
@@ -872,7 +892,8 @@ async def test_reopening_after_commit_reverts_to_committed_state(
 
         assert _selected_tracks(app) == [2]
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_editing_back_to_original_clears_changed_mark(
@@ -897,7 +918,8 @@ async def test_editing_back_to_original_clears_changed_mark(
 
         await pilot.press("escape")
 
-    app = await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    app = await _run(videos, scenario)
     assert app.return_value is None
 
 
@@ -963,7 +985,8 @@ async def test_reorder_clamps_at_ends_and_follows_highlight(
         await pilot.press("ctrl+up")
         assert app.query_one(SubtitleList).highlighted == 0
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_ctrl_c_discards_open_editor_and_exits_without_changes(
@@ -979,7 +1002,8 @@ async def test_ctrl_c_discards_open_editor_and_exits_without_changes(
         """Open the editor, edit without committing, and press Ctrl+C."""
         await pilot.press("enter", "space", "ctrl+c")
 
-    app = await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    app = await _run(videos, scenario)
     assert app.return_value is None
 
 
@@ -996,7 +1020,8 @@ async def test_ctrl_c_discards_open_editor_and_committed_changes(
 
         await pilot.press("down", "enter", "space", "ctrl+c")
 
-    app = await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    app = await _run(videos, scenario)
     assert app.return_value is None
 
 
@@ -1025,7 +1050,8 @@ async def test_exit_with_changes_shows_modal_and_enter_saves(
 
         await pilot.press("enter")
 
-    app = await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    app = await _run(videos, scenario)
     assert app.return_value == (
         f"{movie} -> reorder_subtitles_output/movie.mkv\n"
         "  subtitles (in order):\n"
@@ -1050,7 +1076,8 @@ async def test_save_summary_reports_none_kept_when_all_tracks_dropped(
         await pilot.press("enter", "space", "enter", "escape")
         await pilot.click("#save")
 
-    app = await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    app = await _run(videos, scenario)
     assert app.return_value == (
         f"{movie} -> reorder_subtitles_output/movie.mkv\n"
         "  subtitles (in order):\n"
@@ -1089,7 +1116,8 @@ async def test_save_summary_lists_changed_videos_in_list_order(
         await pilot.press("escape")
         await pilot.click("#save")
 
-    app = await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    app = await _run(videos, scenario)
     assert app.return_value == (
         f"{first} -> reorder_subtitles_output/a.mkv\n"
         "  subtitles (in order):\n"
@@ -1113,7 +1141,8 @@ async def test_discard_choice_returns_none(workspace: Workspace) -> None:
         await pilot.press("enter", "space", "enter", "escape")
         await pilot.click("#discard")
 
-    app = await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    app = await _run(videos, scenario)
     assert app.return_value is None
 
 
@@ -1135,7 +1164,8 @@ async def test_cancel_choice_returns_to_app_and_focuses_video_list(
         assert app.query_one("#video-list", VideoList).has_focus
         assert _video_prompts(app) == ["movie.mkv  (1 track) *"]
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_modal_escape_cancels_without_exiting(
@@ -1155,7 +1185,8 @@ async def test_modal_escape_cancels_without_exiting(
         assert not isinstance(app.screen, ConfirmScreen)
         assert app.query_one("#video-list", VideoList).has_focus
 
-    await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    await _run(videos, scenario)
 
 
 async def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> None:
@@ -1171,5 +1202,6 @@ async def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> No
 
         await pilot.press("ctrl+c")
 
-    app = await _run(await _load_videos(workspace), scenario)
+    videos = await _load_videos(workspace)
+    app = await _run(videos, scenario)
     assert app.return_value is None
