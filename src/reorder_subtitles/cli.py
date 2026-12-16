@@ -69,7 +69,7 @@ def main(
 
     if not videos:
         print(f"No video files found in {args.directory}", file=sys.stderr)
-        return 0
+        return 2
 
     result = run_app(videos)
     if result:

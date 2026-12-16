@@ -55,11 +55,11 @@ def test_cli_prints_app_result_and_returns_zero(
     assert (code, captured.out, captured.err) == (0, "planned output\n", "")
 
 
-def test_cli_reports_no_videos_and_returns_zero(
+def test_cli_reports_no_videos_and_returns_two(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """An empty directory reports that no videos were found."""
+    """An empty directory reports that no videos were found and exits 2."""
     code = main(
         [str(workspace.root)],
         ffprobe_runner=workspace.runner,
@@ -68,7 +68,7 @@ def test_cli_reports_no_videos_and_returns_zero(
     captured = capsys.readouterr()
 
     assert (code, captured.out, captured.err) == (
-        0,
+        2,
         "",
         f"No video files found in {workspace.root}\n",
     )
