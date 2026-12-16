@@ -109,6 +109,12 @@ class Workspace:
         )
 
 
+@pytest.fixture(autouse=True)
+def _fast_pilot_idle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shorten Textual's idle-sleep granularity so pilot waits cost less."""
+    monkeypatch.setattr("textual._wait.SLEEP_GRANULARITY", 0.001)
+
+
 @pytest.fixture
 def workspace(tmp_path: Path) -> Workspace:
     """Return a Workspace backed by tmp_path."""
