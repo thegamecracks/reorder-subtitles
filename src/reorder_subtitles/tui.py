@@ -36,7 +36,10 @@ class VideoList(SelectionList[str]):
         """Posted when the user presses Enter on a video."""
 
         def __init__(self, path: str) -> None:
-            """Store the chosen video's path."""
+            """Store the chosen video's path.
+
+            :param path: The string path of the chosen video.
+            """
             super().__init__()
             self.path = path
 
@@ -52,11 +55,18 @@ class VideoList(SelectionList[str]):
         """Ignore Space on the video list."""
 
     def _get_left_gutter_width(self) -> int:
-        """Hide the selection checkbox gutter."""
+        """Hide the selection checkbox gutter.
+
+        :returns: Always zero.
+        """
         return 0
 
     def render_line(self, y: int) -> Strip:
-        """Render like OptionList, omitting SelectionList's checkbox."""
+        """Render like OptionList, omitting SelectionList's checkbox.
+
+        :param y: The row index to render.
+        :returns: The rendered line strip.
+        """
         return super(SelectionList, self).render_line(y)
 
 
@@ -76,7 +86,10 @@ class SubtitleList(SelectionList[int]):
         """Posted with the final ordered entries when Enter is pressed."""
 
         def __init__(self, entries: tuple[TrackEntry, ...]) -> None:
-            """Store the committed entries."""
+            """Store the committed entries.
+
+            :param entries: The final ordered track entries.
+            """
             super().__init__()
             self.entries = entries
 
@@ -84,7 +97,11 @@ class SubtitleList(SelectionList[int]):
         """Posted when Escape reverts the edit."""
 
     def __init__(self, draft: SubtitleDraft, video_label: str) -> None:
-        """Build the list from the draft of a video."""
+        """Build the list from the draft of a video.
+
+        :param draft: The subtitle draft to display.
+        :param video_label: The label of the video being edited.
+        """
         self.draft = draft
         self.video_label = video_label
         super().__init__(
@@ -96,7 +113,10 @@ class SubtitleList(SelectionList[int]):
         )
 
     def _rebuild(self, highlight: int) -> None:
-        """Rebuild options from the draft and restore the highlight."""
+        """Rebuild options from the draft and restore the highlight.
+
+        :param highlight: The option index to highlight after rebuilding.
+        """
         # clear_options()/add_options() loses widget state; Selection's
         # initial_state restores checked state, so restore only the highlight.
         self.clear_options()
@@ -109,7 +129,10 @@ class SubtitleList(SelectionList[int]):
         self.highlighted = highlight
 
     def _move(self, delta: int) -> None:
-        """Swap the highlighted entry with its neighbour, clamped at ends."""
+        """Swap the highlighted entry with its neighbour, clamped at ends.
+
+        :param delta: The number of positions to move the highlighted entry.
+        """
         index = self.highlighted
         if index is None:
             return
@@ -165,7 +188,10 @@ class ConfirmScreen(ModalScreen[Literal["save", "discard", "cancel"]]):
         self.query_one("#save", Button).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        """Dismiss with the pressed button's id."""
+        """Dismiss with the pressed button's id.
+
+        :param event: The button pressed event.
+        """
         button_id = event.button.id
         if button_id in ("save", "discard", "cancel"):
             self.dismiss(button_id)
@@ -228,7 +254,10 @@ class ReorderSubtitlesApp(App[str | None]):
     ESCAPE_TO_MINIMIZE = False  # let Escape reach app bindings
 
     def __init__(self, videos: list[VideoState]) -> None:
-        """Store the video states to edit."""
+        """Store the video states to edit.
+
+        :param videos: The video states to display and edit.
+        """
         super().__init__()
         self.videos = videos
         self._by_path = {str(video.path): video for video in videos}
@@ -260,7 +289,10 @@ class ReorderSubtitlesApp(App[str | None]):
         return self.query_one("#video-list", VideoList)
 
     def _refresh_video_prompt(self, video: VideoState) -> None:
-        """Update one video row's prompt after its state changes."""
+        """Update one video row's prompt after its state changes.
+
+        :param video: The updated video state.
+        """
         video_list = self._video_list()
         for index in range(len(video_list.options)):
             selection = video_list.get_option_at_index(index)
@@ -279,7 +311,10 @@ class ReorderSubtitlesApp(App[str | None]):
         self._editing = None
 
     def on_video_list_chosen(self, event: VideoList.Chosen) -> None:
-        """Open the subtitle editor for the chosen video."""
+        """Open the subtitle editor for the chosen video.
+
+        :param event: The message containing the chosen video's path.
+        """
         video = self._by_path[event.path]
         if not video.committed:
             self.notify(f"{video.label} has no subtitle tracks", severity="warning")
@@ -297,7 +332,10 @@ class ReorderSubtitlesApp(App[str | None]):
         subtitle_list.focus()
 
     def on_subtitle_list_committed(self, event: SubtitleList.Committed) -> None:
-        """Remember the edited state for the current video."""
+        """Remember the edited state for the current video.
+
+        :param event: The message containing the committed track entries.
+        """
         if self._editing is None:
             return
         video = self._editing
@@ -312,7 +350,10 @@ class ReorderSubtitlesApp(App[str | None]):
         self._video_list().focus()
 
     def on_subtitle_list_cancelled(self, _event: SubtitleList.Cancelled) -> None:
-        """Discard the edit and return to the video list."""
+        """Discard the edit and return to the video list.
+
+        :param _event: The cancellation message.
+        """
         self._close_subtitle_list()
         self._video_list().focus()
 
@@ -341,7 +382,10 @@ class ReorderSubtitlesApp(App[str | None]):
         self,
         result: Literal["save", "discard", "cancel"] | None,
     ) -> None:
-        """Act on the modal choice."""
+        """Act on the modal choice.
+
+        :param result: The selected modal action, or ``None`` if dismissed.
+        """
         if result == "save":
             self.exit(build_save_summary(self.videos))
         elif result == "discard":

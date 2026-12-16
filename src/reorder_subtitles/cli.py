@@ -40,7 +40,12 @@ from .tui import ReorderSubtitlesApp
 
 
 def run_tui(videos: list[VideoState]) -> str | None:
-    """Run the Textual app and return its planned output."""
+    """Run the Textual app and return its planned output.
+
+    :param videos: The video states to edit in the app.
+    :returns:
+        The planned save summary, or ``None`` if the user discarded or cancelled.
+    """
     return ReorderSubtitlesApp(videos).run()
 
 
@@ -50,7 +55,14 @@ def main(
     ffprobe_runner: Callable[[Sequence[str]], CommandResult] = run_command,
     run_app: Callable[[list[VideoState]], str | None] = run_tui,
 ) -> int:
-    """Parse arguments, probe videos, and run the TUI."""
+    """Parse arguments, probe videos, and run the TUI.
+
+    :param argv:
+        The command-line arguments to parse, or ``None`` to use ``sys.argv``.
+    :param ffprobe_runner: The callable used to execute ffprobe commands.
+    :param run_app: The callable that runs the TUI for the loaded videos.
+    :returns: The process exit status code.
+    """
     parser = argparse.ArgumentParser(
         description="Reorder and toggle subtitle tracks in a flat video folder.",
     )

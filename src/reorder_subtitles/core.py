@@ -23,7 +23,11 @@ class CommandResult:
 
 
 def run_command(command: Sequence[str]) -> CommandResult:
-    """Run *command* and capture its output."""
+    """Run *command* and capture its output.
+
+    :param command: The command and arguments to execute.
+    :returns: The captured return code, standard output, and standard error.
+    """
     result = subprocess.run(  # noqa: S603 - arguments are data supplied by callers
         command,
         capture_output=True,
@@ -47,7 +51,10 @@ class Track:
     title: str
 
     def label(self) -> str:
-        """Return the display label used in lists and the save summary."""
+        """Return the display label used in lists and the save summary.
+
+        :returns: The formatted track label.
+        """
         label = f"[{self.index}] {self.codec} {self.language}"
         if self.title:
             label += f" — {self.title}"
@@ -69,14 +76,28 @@ class SubtitleDraft:
     entries: tuple[TrackEntry, ...]
 
     def toggle(self, position: int) -> SubtitleDraft:
-        """Return a draft with the track at *position* toggled."""
+        """Return a draft with the track at *position* toggled.
+
+        :param position: The index of the track to toggle.
+        :returns: A new draft with the track's checked state inverted.
+        """
         entry = self.entries[position]
         entries = list(self.entries)
         entries[position] = TrackEntry(entry.track, not entry.checked)
         return SubtitleDraft(tuple(entries))
 
     def move(self, position: int, delta: int) -> SubtitleDraft:
-        """Return a draft with the track at *position* moved by *delta*."""
+        """Return a draft with the track at *position* moved by *delta*.
+
+        :param position: The index of the track to move.
+        :param delta:
+            The number of positions to move the track; movement is clamped
+            at the ends of the list.
+        :returns:
+            A new draft with the track moved, or this draft if the move
+            would leave the list.
+        :raises IndexError: If *position* is out of range.
+        """
         if not 0 <= position < len(self.entries):
             raise IndexError("track position out of range")
         target = position + delta
@@ -97,16 +118,30 @@ class VideoState:
 
     @property
     def label(self) -> str:
-        """Return the video filename used in lists and summaries."""
+        """Return the video filename used in lists and summaries.
+
+        :returns: The name of the video file.
+        """
         return self.path.name
 
     @property
     def changed(self) -> bool:
-        """Whether the committed state differs from the original state."""
+        """Whether the committed state differs from the original state.
+
+        :returns:
+            ``True`` if the committed entries differ from the original entries,
+            otherwise ``False``.
+        """
         return self.committed != self.original
 
     def with_committed(self, entries: Sequence[TrackEntry]) -> VideoState:
-        """Return a new state with *entries* committed after validating tracks."""
+        """Return a new state with *entries* committed after validating tracks.
+
+        :param entries: The ordered track entries to commit.
+        :returns: A new video state with the given committed entries.
+        :raises ValueError:
+            If *entries* does not contain exactly the same tracks as the original state.
+        """
         if Counter(entry.track for entry in entries) != Counter(
             entry.track for entry in self.original
         ):
@@ -115,7 +150,12 @@ class VideoState:
 
 
 def find_videos(directory: Path) -> list[Path]:
-    """Return supported video files directly inside *directory*, sorted by name."""
+    """Return supported video files directly inside *directory*, sorted by name.
+
+    :param directory: The directory to scan for video files.
+    :returns: The matching video file paths sorted by filename.
+    :raises NotADirectoryError: If *directory* is not a directory.
+    """
     if not directory.is_dir():
         raise NotADirectoryError(f"Not a directory: {directory}")
     return sorted(
@@ -132,7 +172,15 @@ def probe_subtitles(
     path: Path,
     runner: Callable[[Sequence[str]], CommandResult] = run_command,
 ) -> list[Track]:
-    """Ask ffprobe for the subtitle tracks of *path* in stream order."""
+    """Ask ffprobe for the subtitle tracks of *path* in stream order.
+
+    :param path: The video file to probe.
+    :param runner: The callable used to execute the ffprobe command.
+    :returns: The discovered subtitle tracks in stream order.
+    :raises RuntimeError:
+        If ffprobe is not found, exits with an error, or
+        returns invalid data.
+    """
     command = [
         "ffprobe",
         "-v",
@@ -197,7 +245,14 @@ def load_videos(
     directory: Path,
     runner: Callable[[Sequence[str]], CommandResult] = run_command,
 ) -> list[VideoState]:
-    """Probe every supported video in *directory* and build initial state."""
+    """Probe every supported video in *directory* and build initial state.
+
+    :param directory: The directory containing the video files.
+    :param runner: The callable used to execute ffprobe commands.
+    :returns: The initial state for each discovered video.
+    :raises NotADirectoryError: If *directory* is not a directory.
+    :raises RuntimeError: If probing any video fails.
+    """
     videos: list[VideoState] = []
     for path in find_videos(directory):
         tracks = probe_subtitles(path, runner=runner)
@@ -213,7 +268,11 @@ def load_videos(
 
 
 def video_prompt(video: VideoState) -> str:
-    """Return the label for a video row, including track count and changed mark."""
+    """Return the label for a video row, including track count and changed mark.
+
+    :param video: The video state to describe.
+    :returns: The display prompt for the video row.
+    """
     count = len(video.original)
     if count == 0:
         text = f"{video.label}  (no subtitle tracks)"
@@ -229,7 +288,12 @@ def build_save_summary(
     videos: list[VideoState],
     output_dir: Path = OUTPUT_DIR,
 ) -> str:
-    """Return the text that would be saved, without performing any I/O."""
+    """Return the text that would be saved, without performing any I/O.
+
+    :param videos: The video states to summarize.
+    :param output_dir: The directory where saved videos would be written.
+    :returns: The human-readable save summary for changed videos.
+    """
     lines: list[str] = []
     for video in videos:
         if not video.changed:
