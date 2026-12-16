@@ -149,7 +149,6 @@ class ConfirmScreen(ModalScreen[Literal["save", "discard", "cancel"]]):
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "cancel", "Cancel", show=False),
-        Binding("ctrl+c", "cancel", "Cancel", show=False),
     ]
 
     def compose(self) -> ComposeResult:
@@ -224,7 +223,7 @@ class ReorderSubtitlesApp(App[str | None]):
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "request_exit", "Exit"),
-        Binding("ctrl+c", "request_exit", "Exit", show=False),
+        Binding("ctrl+c", "force_exit", "Exit", show=False, priority=True),
     ]
     ESCAPE_TO_MINIMIZE = False  # let Escape reach app bindings
 
@@ -320,6 +319,10 @@ class ReorderSubtitlesApp(App[str | None]):
     def _has_changes(self) -> bool:
         """Whether any video's committed state differs from the original."""
         return any(video.changed for video in self.videos)
+
+    def action_force_exit(self) -> None:
+        """Exit immediately, discarding all changes."""
+        self.exit(None)
 
     def action_request_exit(self) -> None:
         """Prompt to save when there are changes, else exit immediately."""

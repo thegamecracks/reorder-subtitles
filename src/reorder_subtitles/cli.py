@@ -18,11 +18,13 @@ Behaviour:
   highlighted track (clamped at the ends, highlight follows the track), Enter
   commits the video's new state, and Escape reverts to the snapshot taken when
   the list was opened.
-- Escape on the video list or Ctrl+C opens a Save / Discard / Cancel modal.
+- Escape on the video list opens a Save / Discard / Cancel modal.
   Save prints the planned output (no files are written yet); Discard exits
   without saving; Cancel returns to the app. If the committed state matches the
   original state, the app exits immediately without prompting. Any open,
   uncommitted subtitle list is discarded first.
+- Ctrl+C exits immediately and discards all changes, including any open,
+  uncommitted subtitle list or confirmation modal.
 - Changed videos are marked with ``*`` in the video list.
 """
 

@@ -419,10 +419,10 @@ def test_ctrl_c_discards_open_editor_and_exits_without_changes(
     assert app.return_value is None
 
 
-def test_ctrl_c_discards_open_editor_then_prompts_for_committed_changes(
+def test_ctrl_c_discards_open_editor_and_committed_changes(
     workspace: Workspace,
 ) -> None:
-    """Ctrl+C discards an open editor before showing the exit modal."""
+    """Ctrl+C discards an open editor and committed changes and exits."""
     workspace.video("a.mkv", [workspace.stream(1)])
     workspace.video("b.mkv", [workspace.stream(2), workspace.stream(3)])
 
@@ -441,19 +441,8 @@ def test_ctrl_c_discards_open_editor_then_prompts_for_committed_changes(
         await pilot.press("ctrl+c")
         await pilot.pause()
 
-        assert isinstance(app.screen, ConfirmScreen)
-        assert len(app.query(SubtitleList)) == 0
-
-        await pilot.press("escape")
-        await pilot.pause()
-        assert not isinstance(app.screen, ConfirmScreen)
-        assert app.query_one("#video-list", VideoList).has_focus
-        assert _video_prompts(app) == [
-            "a.mkv  (1 track) *",
-            "b.mkv  (2 tracks)",
-        ]
-
-    _run(_load_videos(workspace), scenario)
+    app = _run(_load_videos(workspace), scenario)
+    assert app.return_value is None
 
 
 def test_exit_with_changes_shows_modal_and_enter_saves(
@@ -592,13 +581,13 @@ def test_discard_choice_returns_none(workspace: Workspace) -> None:
     workspace.video("movie.mkv", [workspace.stream(1)])
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Make a change, exit with Ctrl+C, and click Discard."""
+        """Make a change, exit with Escape, and click Discard."""
         await pilot.press("enter")
         await pilot.pause()
         await pilot.press("space")
         await pilot.press("enter")
         await pilot.pause()
-        await pilot.press("ctrl+c")
+        await pilot.press("escape")
         await pilot.pause()
         await pilot.click("#discard")
         await pilot.pause()
@@ -635,14 +624,14 @@ def test_cancel_choice_returns_to_app_and_focuses_video_list(
     _run(_load_videos(workspace), scenario)
 
 
-def test_modal_escape_and_ctrl_c_cancel_without_exiting(
+def test_modal_escape_cancels_without_exiting(
     workspace: Workspace,
 ) -> None:
-    """Escape and Ctrl+C inside the modal both return to the app."""
+    """Escape inside the modal returns to the app."""
     workspace.video("movie.mkv", [workspace.stream(1)])
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Dismiss the modal with Escape, then with Ctrl+C."""
+        """Open the modal and dismiss it with Escape."""
         await pilot.press("enter")
         await pilot.pause()
         await pilot.press("space")
@@ -658,13 +647,27 @@ def test_modal_escape_and_ctrl_c_cancel_without_exiting(
         assert not isinstance(app.screen, ConfirmScreen)
         assert app.query_one("#video-list", VideoList).has_focus
 
+    _run(_load_videos(workspace), scenario)
+
+
+def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> None:
+    """Ctrl+C inside the modal exits immediately without saving."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the modal and press Ctrl+C."""
+        await pilot.press("enter")
+        await pilot.pause()
+        await pilot.press("space")
+        await pilot.press("enter")
+        await pilot.pause()
+
         await pilot.press("escape")
         await pilot.pause()
         assert isinstance(app.screen, ConfirmScreen)
 
         await pilot.press("ctrl+c")
         await pilot.pause()
-        assert not isinstance(app.screen, ConfirmScreen)
-        assert app.query_one("#video-list", VideoList).has_focus
 
-    _run(_load_videos(workspace), scenario)
+    app = _run(_load_videos(workspace), scenario)
+    assert app.return_value is None
