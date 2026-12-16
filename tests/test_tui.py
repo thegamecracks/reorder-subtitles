@@ -14,6 +14,7 @@ from reorder_subtitles.tui import (
     ConfirmScreen,
     ReorderSubtitlesApp,
     SubtitleList,
+    SubtitlePreview,
     VideoList,
 )
 from tests.conftest import Workspace
@@ -134,6 +135,64 @@ def test_opening_video_shows_tracks_labels_and_focus(
             "[2] ? und",
             "[3] ass jpn",
         ]
+
+    _run(_load_videos(workspace), scenario)
+
+
+def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
+    workspace: Workspace,
+) -> None:
+    """The preview pane is read-only, non-focusable, and titled with the first track."""
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the video and inspect the preview pane."""
+        await pilot.press("enter")
+
+        preview = app.query_one(SubtitlePreview)
+        assert preview.read_only
+        assert not preview.can_focus
+        assert not preview.has_focus
+        assert app.query_one(SubtitleList).has_focus
+        assert preview.border_title == "[1] subrip eng — English"
+        assert preview.text == ""
+
+    _run(_load_videos(workspace), scenario)
+
+
+def test_preview_title_follows_keyboard_and_mouse_highlight(
+    workspace: Workspace,
+) -> None:
+    """Moving the highlight with keys or the mouse updates the preview title."""
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Highlight tracks with keys and hover, then close the editor."""
+        await pilot.press("enter")
+        preview = app.query_one(SubtitlePreview)
+
+        await pilot.press("down")
+        assert preview.border_title == "[2] subrip eng — Japanese"
+
+        await pilot.hover(SubtitleList, offset=(2, 1))
+        assert app.query_one(SubtitleList).highlighted == 0
+        assert preview.border_title == "[1] subrip eng — English"
+
+        await pilot.press("escape")
+        assert len(app.query(SubtitleList)) == 0
+        assert preview.border_title == "Subtitle preview"
 
     _run(_load_videos(workspace), scenario)
 

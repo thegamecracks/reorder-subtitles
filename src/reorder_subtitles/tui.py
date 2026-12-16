@@ -5,13 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import ClassVar, Literal
 
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Container, Horizontal, Vertical
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.strip import Strip
-from textual.widgets import Button, Footer, Label, SelectionList
+from textual.widgets import Button, Footer, Label, SelectionList, TextArea
 from textual.widgets.selection_list import Selection
 
 from ._core import (
@@ -88,6 +89,42 @@ class SubtitleListCancelled(Message):
     """Posted when Escape reverts the edit."""
 
 
+class TrackHighlighted(Message):
+    """Posted when the highlighted subtitle track changes."""
+
+    def __init__(self, track_index: int) -> None:
+        """Store the highlighted track's stream index.
+
+        :param track_index: The stream index of the highlighted subtitle track.
+        """
+        super().__init__()
+        self.track_index = track_index
+
+
+class SubtitlePreview(TextArea):
+    """Read-only, non-focusable preview of a subtitle track's text."""
+
+    can_focus = False
+
+    def __init__(self) -> None:
+        """Create an empty preview pane."""
+        super().__init__(
+            "",
+            read_only=True,
+            show_cursor=False,
+            soft_wrap=True,
+            id="subtitle-preview",
+        )
+        self.border_title = "Subtitle preview"
+
+    def show_track(self, label: str) -> None:
+        """Show *label* in the preview's border title.
+
+        :param label: The display label of the highlighted subtitle track.
+        """
+        self.border_title = label
+
+
 class SubtitleList(SelectionList[int]):
     """Subtitle editor for one video: toggle, reorder, commit, or revert."""
 
@@ -115,6 +152,27 @@ class SubtitleList(SelectionList[int]):
             ],
             id="subtitle-list",
         )
+
+    def watch_highlighted(self, highlighted: int | None) -> None:
+        """Post TrackHighlighted when the highlighted option changes.
+
+        :param highlighted: The newly highlighted option index, if any.
+        """
+        super().watch_highlighted(highlighted)
+        if highlighted is None or not 0 <= highlighted < len(self.draft.entries):
+            return
+        self.post_message(
+            TrackHighlighted(self.draft.entries[highlighted].track.index),
+        )
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        """Highlight the subtitle track under the pointer.
+
+        :param event: The mouse move event.
+        """
+        hovered = event.style.meta.get("option")
+        if isinstance(hovered, int) and 0 <= hovered < len(self.options):
+            self.highlighted = hovered
 
     def _rebuild(self, highlight: int) -> None:
         """Rebuild options from the draft and restore the highlight.
@@ -220,12 +278,24 @@ class ReorderSubtitlesApp(App[str | None]):
     }
 
     #subtitle-panel {
-        height: auto;
+        height: 1fr;
+    }
+
+    #subtitle-content {
+        height: 1fr;
     }
 
     #subtitle-list {
+        width: 1fr;
         height: auto;
         max-height: 12;
+        border: solid $accent;
+    }
+
+    #subtitle-preview {
+        width: 1fr;
+        height: 1fr;
+        margin-left: 1;
         border: solid $accent;
     }
 
@@ -277,11 +347,13 @@ class ReorderSubtitlesApp(App[str | None]):
             id="video-list",
         )
         yield Label("", id="subtitle-title")
-        yield Container(id="subtitle-panel")
+        with Container(id="subtitle-panel"), Horizontal(id="subtitle-content"):
+            yield SubtitlePreview()
         yield Footer()
 
     def on_mount(self) -> None:
         """Focus the video list and highlight the first video."""
+        self.query_one("#subtitle-content", Horizontal).display = False
         video_list = self.query_one("#video-list", VideoList)
         if self.collection:
             video_list.highlighted = 0
@@ -291,14 +363,16 @@ class ReorderSubtitlesApp(App[str | None]):
         """Return the video SelectionList."""
         return self.query_one("#video-list", VideoList)
 
-    def _close_subtitle_list(self) -> None:
+    async def _close_subtitle_list(self) -> None:
         """Remove the subtitle editor and clear the editing state."""
-        panel = self.query_one("#subtitle-panel", Container)
-        panel.remove_children()
+        if subtitle_list := list(self.query(SubtitleList)):
+            await subtitle_list[0].remove()
+        self.query_one("#subtitle-content", Horizontal).display = False
+        self.query_one(SubtitlePreview).show_track("Subtitle preview")
         self.query_one("#subtitle-title", Label).update("")
         self._editing_path = None
 
-    def on_video_list_chosen(self, event: VideoListChosen) -> None:
+    async def on_video_list_chosen(self, event: VideoListChosen) -> None:
         """Open the subtitle editor for the chosen video.
 
         :param event: The message containing the chosen video's path.
@@ -307,19 +381,38 @@ class ReorderSubtitlesApp(App[str | None]):
         if not video.committed:
             self.notify(f"{video.label} has no subtitle tracks", severity="warning")
             return
-        self._close_subtitle_list()
+        await self._close_subtitle_list()
         self._editing_path = video.path
         self.query_one("#subtitle-title", Label).update(
             f"Subtitles — {video.label}  "
             "(Space toggle · Ctrl+↑/↓ reorder · Enter confirm · Esc revert)",
         )
-        panel = self.query_one("#subtitle-panel", Container)
+        content = self.query_one("#subtitle-content", Horizontal)
+        preview = self.query_one(SubtitlePreview)
+        content.display = True
         subtitle_list = SubtitleList(SubtitleDraft(video.committed), video.label)
-        panel.mount(subtitle_list)
+        content.mount(subtitle_list, before=preview)
         subtitle_list.highlighted = 0
         subtitle_list.focus()
 
-    def on_subtitle_list_committed(self, event: SubtitleListCommitted) -> None:
+    def on_track_highlighted(self, event: TrackHighlighted) -> None:
+        """Show the highlighted track's label in the preview title.
+
+        :param event: The track highlighted event.
+        """
+        if self._editing_path is None:
+            return
+        video = self.collection.get(self._editing_path)
+        track = next(
+            (entry.track for entry in video.committed if entry.track.index == event.track_index),
+            None,
+        )
+        previews = list(self.query(SubtitlePreview))
+        if track is None or not previews:
+            return
+        previews[0].show_track(track_label(track))
+
+    async def on_subtitle_list_committed(self, event: SubtitleListCommitted) -> None:
         """Remember the edited state for the current video.
 
         :param event: The message containing the committed track entries.
@@ -328,28 +421,28 @@ class ReorderSubtitlesApp(App[str | None]):
             return
         index, updated = self.collection.commit(self._editing_path, event.entries)
         self._video_list().replace_option_prompt_at_index(index, video_prompt(updated))
-        self._close_subtitle_list()
+        await self._close_subtitle_list()
         self._video_list().focus()
 
-    def on_subtitle_list_cancelled(self, _event: SubtitleListCancelled) -> None:
+    async def on_subtitle_list_cancelled(self, _event: SubtitleListCancelled) -> None:
         """Discard the edit and return to the video list.
 
         :param _event: The cancellation message.
         """
-        self._close_subtitle_list()
+        await self._close_subtitle_list()
         self._video_list().focus()
 
     def action_force_exit(self) -> None:
         """Exit immediately, discarding all changes."""
         self.exit(None)
 
-    def action_request_exit(self) -> None:
+    async def action_request_exit(self) -> None:
         """Prompt to save when there are changes, else exit immediately."""
         if isinstance(self.screen, ConfirmScreen):
             self.screen.dismiss("cancel")
             return
         if self._editing_path is not None:
-            self._close_subtitle_list()
+            await self._close_subtitle_list()
             self._video_list().focus()
         if not self.collection.has_changes:
             self.exit(None)
