@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 import pytest
 
+from reorder_subtitles._core import (
+    VideoCollection,
+    VideoState,
+)
 from reorder_subtitles.cli import main
 from tests.conftest import Workspace
 
@@ -21,11 +24,11 @@ def _unexpected_app(_videos: object) -> str | None:
 def _capture_videos(
     workspace: Workspace,
     argv: Sequence[str],
-) -> tuple[int, list[Any]]:
+) -> tuple[int, list[VideoState]]:
     """Run the CLI with an app stub that captures loaded videos."""
-    captured: list[Any] = []
+    captured: list[VideoState] = []
 
-    def run_app(videos: Iterable[object]) -> str | None:
+    def run_app(videos: VideoCollection) -> str | None:
         """Capture the loaded videos and produce no output."""
         captured.extend(videos)
         return None

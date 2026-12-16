@@ -6,18 +6,10 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-
-@dataclass(frozen=True)
-class FakeCommandResult:
-    """Captured result returned by the fake ffprobe runner."""
-
-    returncode: int
-    stdout: str
-    stderr: str
+from reorder_subtitles._ffprobe import CommandResult
 
 
 @dataclass(frozen=True)
@@ -94,7 +86,7 @@ class Workspace:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def runner(self, command: Sequence[str]) -> Any:  # noqa: ANN401
+    def runner(self, command: Sequence[str]) -> CommandResult:
         """Return the registered ffprobe result for the probed path."""
         if self.missing_ffprobe:
             raise FileNotFoundError
@@ -102,7 +94,7 @@ class Workspace:
         if path not in self._responses:
             pytest.fail(f"unexpected ffprobe path: {path}")
         response = self._responses[path]
-        return FakeCommandResult(
+        return CommandResult(
             returncode=response.returncode,
             stdout=response.stdout,
             stderr=response.stderr,

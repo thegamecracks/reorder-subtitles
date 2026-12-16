@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 import pytest
 from textual.pilot import Pilot
 
+from reorder_subtitles._core import VideoCollection
 from reorder_subtitles.cli import main
 from reorder_subtitles.tui import (
     ConfirmScreen,
@@ -19,11 +19,11 @@ from reorder_subtitles.tui import (
 from tests.conftest import Workspace
 
 
-def _load_videos(workspace: Workspace) -> Any:  # noqa: ANN401
+def _load_videos(workspace: Workspace) -> VideoCollection:
     """Load videos through the CLI seam so fixtures use real temp files."""
-    captured: list[Any] = []
+    captured: list[VideoCollection] = []
 
-    def run_app(videos: object) -> str | None:
+    def run_app(videos: VideoCollection) -> str | None:
         """Capture the loaded video collection and produce no output."""
         captured.append(videos)
         return None
@@ -38,7 +38,7 @@ def _load_videos(workspace: Workspace) -> Any:  # noqa: ANN401
 
 
 def _run(
-    videos: Any,  # noqa: ANN401
+    videos: VideoCollection,
     scenario: Callable[[ReorderSubtitlesApp, Pilot], Awaitable[None]],
 ) -> ReorderSubtitlesApp:
     """Run the TUI with *scenario* under a test pilot and return the app."""
