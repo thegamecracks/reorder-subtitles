@@ -1,0 +1,40 @@
+# Use prek as a drop-in replacement for pre-commit: https://prek.j178.dev
+default_language_version:
+  python: python3.14
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      # - id: check-ast
+      - id: check-case-conflict
+      - id: check-merge-conflict
+      - id: check-illegal-windows-names
+      - id: check-toml
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: fix-byte-order-marker
+      - id: trailing-whitespace
+
+  - repo: https://github.com/biomejs/pre-commit
+    rev: v2.6.11
+    hooks:
+      - id: biome-check
+
+  - repo: https://github.com/lycheeverse/lychee.git
+    rev: lychee-v0.24.2
+    hooks:
+      - id: lychee
+        args: [--no-progress]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/astral-sh/ty-pre-commit
+    rev: v1.4.0
+    hooks:
+      - id: ty

@@ -280,8 +280,7 @@ class SubtitleList(SelectionList[int]):
         """Copy checked state from the widget back into self.entries."""
         selected = set(self.selected)
         self.entries = [
-            TrackEntry(entry.track, entry.track.index in selected)
-            for entry in self.entries
+            TrackEntry(entry.track, entry.track.index in selected) for entry in self.entries
         ]
 
     def _rebuild(self, highlight: int) -> None:
@@ -426,10 +425,7 @@ class ReorderSubtitlesApp(App[str | None]):
             id="video-title",
         )
         yield VideoList(
-            *[
-                Selection(video_prompt(video), str(video.path))
-                for video in self.videos
-            ],
+            *[Selection(video_prompt(video), str(video.path)) for video in self.videos],
             id="video-list",
         )
         yield Label("", id="subtitle-title")
@@ -454,7 +450,8 @@ class ReorderSubtitlesApp(App[str | None]):
             selection = video_list.get_option_at_index(index)
             if selection.value == str(video.path):
                 video_list.replace_option_prompt_at_index(
-                    index, video_prompt(video),
+                    index,
+                    video_prompt(video),
                 )
                 break
 
@@ -516,7 +513,8 @@ class ReorderSubtitlesApp(App[str | None]):
         self.push_screen(ConfirmScreen(), self._handle_confirm)
 
     def _handle_confirm(
-        self, result: Literal["save", "discard", "cancel"] | None,
+        self,
+        result: Literal["save", "discard", "cancel"] | None,
     ) -> None:
         """Act on the modal choice."""
         if result == "save":

@@ -1,3 +1,7 @@
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14.0"]
+build-backend = "uv_build"
+
 [project]
 name = "reorder-subtitles"
 version = "0.1.0"
@@ -14,13 +18,62 @@ dependencies = [
 [project.scripts]
 reorder-subtitles = "reorder_subtitles:main"
 
-[build-system]
-requires = ["uv_build>=0.13.15,<0.14.0"]
-build-backend = "uv_build"
-
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["ALL"]
+extend-select = [
+    "A",      # builtin shadowing
+    "ANN",    # annotations
+    "ASYNC",  # async/await
+    "COM",    # trailing commas
+    "DTZ",    # date timezones
+    "E501",   # lines too long
+    "E711",   # None equality
+    "PLC",    # top-level imports
+    "PGH",    # blanket type ignores / noqa
+    "PT",     # pytest
+    "PTH",    # pathlib
+    "RET",    # return values
+    "RUF043", # pytest raises ambiguous pattern
+    "S105",   # hardcoded password strings
+    "S106",   # hardcoded password calls
+    "SLF",    # private member access
+    "SIM108", # ternary operators
+    "TD001",  # todo tags
+    "TD005",  # todo descriptions
+    "TRY400", # log exceptions
+]
+ignore = [
+    "ARG",     # unused arguments
+    "CPY",     # copyright
+    "D105",    # magic docstring
+    "D203",    # incorrect blank line before class
+    "D213",    # multi line summary second line
+    "EM101",   # raw strings in exceptions
+    "EM102",   # f-strings in exceptions
+    "ERA001",  # commented code
+    "F403",    # star imports
+    "FIX",     # fixme / todo comments
+    "N818",    # Error suffix
+    "PLR0913", # too many arguments
+    "PLR0917", # too many positional arguments
+    "PLR2004", # magic value comparisons
+    "S101",    # assert statements
+    "T201",    # prints
+    "TC",      # type-checking
+    "TD002",   # todo authors
+    "TD003",   # todo links
+    "TRY003",  # long messages outside of exception class
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
