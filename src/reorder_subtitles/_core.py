@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._errors import InvalidDirectoryError, TrackMismatchError, TrackPositionError
+from ._errors import InvalidDirectoryError, TrackMismatchError
 from ._ffprobe import CommandResult, Track, probe_subtitles, run_command
 
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
@@ -20,45 +20,6 @@ class TrackEntry:
 
     track: Track
     checked: bool
-
-
-@dataclass(frozen=True)
-class SubtitleDraft:
-    """An immutable editable view of one video's subtitle entries."""
-
-    entries: tuple[TrackEntry, ...]
-
-    def toggle(self, position: int) -> SubtitleDraft:
-        """Return a draft with the track at *position* toggled.
-
-        :param position: The index of the track to toggle.
-        :returns: A new draft with the track's checked state inverted.
-        """
-        entry = self.entries[position]
-        entries = list(self.entries)
-        entries[position] = TrackEntry(entry.track, not entry.checked)
-        return SubtitleDraft(tuple(entries))
-
-    def move(self, position: int, delta: int) -> SubtitleDraft:
-        """Return a draft with the track at *position* moved by *delta*.
-
-        :param position: The index of the track to move.
-        :param delta:
-            The number of positions to move the track; movement is clamped
-            at the ends of the list.
-        :returns:
-            A new draft with the track moved, or this draft if the move
-            would leave the list.
-        :raises TrackPositionError: If *position* is out of range.
-        """
-        if not 0 <= position < len(self.entries):
-            raise TrackPositionError
-        target = position + delta
-        if not 0 <= target < len(self.entries):
-            return self
-        entries = list(self.entries)
-        entries[position], entries[target] = entries[target], entries[position]
-        return SubtitleDraft(tuple(entries))
 
 
 @dataclass(frozen=True)
@@ -159,12 +120,12 @@ class VideoCollection:
         self,
         path: Path,
         entries: Sequence[TrackEntry],
-    ) -> tuple[int, VideoState]:
-        """Commit *entries* for the video at *path* and return its row.
+    ) -> VideoState:
+        """Commit *entries* for the video at *path* and return its updated state.
 
         :param path: The path of the video being committed.
         :param entries: The ordered track entries to commit.
-        :returns: The video's index in the collection and its updated state.
+        :returns: The updated video state.
         :raises KeyError: If *path* is not in the collection.
         :raises TrackMismatchError:
             If *entries* does not contain exactly the same tracks as the original state.
@@ -172,7 +133,7 @@ class VideoCollection:
         index = self._index_by_path[path]
         updated = self._videos[index].with_committed(entries)
         self._videos[index] = updated
-        return index, updated
+        return updated
 
     @property
     def has_changes(self) -> bool:

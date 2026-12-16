@@ -17,13 +17,8 @@ from textual.widgets import Button, Footer, Label, SelectionList, TextArea
 from textual.widgets.selection_list import Selection
 from textual.worker import Worker, WorkerCancelled
 
-from ._core import (
-    SubtitleDraft,
-    TrackEntry,
-    VideoCollection,
-    track_label,
-    video_prompt,
-)
+from ._core import VideoCollection, track_label, video_prompt
+from ._editor import SubtitleDraft
 from ._ffmpeg import extract_subtitle_text
 from ._ffprobe import Track
 from ._preview import (
@@ -84,19 +79,37 @@ class VideoList(SelectionList[Path]):
 
 
 class SubtitleListCommitted(Message):
-    """Posted with the final ordered entries when Enter is pressed."""
-
-    def __init__(self, entries: tuple[TrackEntry, ...]) -> None:
-        """Store the committed entries.
-
-        :param entries: The final ordered track entries.
-        """
-        super().__init__()
-        self.entries = entries
+    """Posted when Enter confirms the current draft."""
 
 
 class SubtitleListCancelled(Message):
     """Posted when Escape reverts the edit."""
+
+
+class TrackToggled(Message):
+    """Posted when Space toggles the highlighted track."""
+
+    def __init__(self, position: int) -> None:
+        """Store the position of the track to toggle.
+
+        :param position: The index of the track to toggle.
+        """
+        super().__init__()
+        self.position = position
+
+
+class TrackMoved(Message):
+    """Posted when Ctrl+Up or Ctrl+Down moves the highlighted track."""
+
+    def __init__(self, position: int, delta: int) -> None:
+        """Store the position and direction of the move.
+
+        :param position: The index of the track to move.
+        :param delta: The number of positions to move the track.
+        """
+        super().__init__()
+        self.position = position
+        self.delta = delta
 
 
 class TrackHighlighted(Message):
@@ -178,18 +191,16 @@ class SubtitleList(SelectionList[int]):
         Binding("escape", "cancel", "Revert"),
     ]
 
-    def __init__(self, draft: SubtitleDraft, video_label: str) -> None:
+    def __init__(self, draft: SubtitleDraft) -> None:
         """Build the list from the draft of a video.
 
         :param draft: The subtitle draft to display.
-        :param video_label: The label of the video being edited.
         """
-        self.draft = draft
-        self.video_label = video_label
+        self._draft = draft
         super().__init__(
             *[
                 Selection(track_label(entry.track), entry.track.index, entry.checked)
-                for entry in self.draft.entries
+                for entry in self._draft.entries
             ],
             id="subtitle-list",
         )
@@ -200,10 +211,10 @@ class SubtitleList(SelectionList[int]):
         :param highlighted: The newly highlighted option index, if any.
         """
         super().watch_highlighted(highlighted)
-        if highlighted is None or not 0 <= highlighted < len(self.draft.entries):
+        if highlighted is None or not 0 <= highlighted < len(self._draft.entries):
             return
         self.post_message(
-            TrackHighlighted(self.draft.entries[highlighted].track),
+            TrackHighlighted(self._draft.entries[highlighted].track),
         )
 
     def on_mouse_move(self, event: events.MouseMove) -> None:
@@ -215,43 +226,40 @@ class SubtitleList(SelectionList[int]):
         if isinstance(hovered, int) and 0 <= hovered < len(self.options):
             self.highlighted = hovered
 
-    def _rebuild(self, highlight: int) -> None:
-        """Rebuild options from the draft and restore the highlight.
+    def show_draft(self, draft: SubtitleDraft, highlighted: int) -> None:
+        """Render *draft* and highlight *highlighted*.
 
-        :param highlight: The option index to highlight after rebuilding.
+        :param draft: The subtitle draft to display.
+        :param highlighted: The option index to highlight after rebuilding.
         """
         # clear_options()/add_options() loses widget state; Selection's
         # initial_state restores checked state, so restore only the highlight.
+        self._draft = draft
         self.clear_options()
         self.add_options(
             [
                 Selection(track_label(entry.track), entry.track.index, entry.checked)
-                for entry in self.draft.entries
+                for entry in self._draft.entries
             ],
         )
-        self.highlighted = highlight
+        self.highlighted = highlighted
 
     def _move(self, delta: int) -> None:
-        """Swap the highlighted entry with its neighbour, clamped at ends.
+        """Request moving the highlighted entry by *delta*.
 
         :param delta: The number of positions to move the highlighted entry.
         """
         index = self.highlighted
         if index is None:
             return
-        target = index + delta
-        if not 0 <= target < len(self.draft.entries):
-            return
-        self.draft = self.draft.move(index, delta)
-        self._rebuild(target)
+        self.post_message(TrackMoved(index, delta))
 
     def action_toggle_track(self) -> None:
-        """Toggle the highlighted track."""
+        """Request toggling the highlighted track."""
         index = self.highlighted
         if index is None:
             return
-        self.draft = self.draft.toggle(index)
-        self._rebuild(index)
+        self.post_message(TrackToggled(index))
 
     def action_move_up(self) -> None:
         """Move the highlighted track up one position."""
@@ -262,8 +270,8 @@ class SubtitleList(SelectionList[int]):
         self._move(1)
 
     def action_commit(self) -> None:
-        """Tell the app to remember the current draft."""
-        self.post_message(SubtitleListCommitted(self.draft.entries))
+        """Tell the app to commit the current draft."""
+        self.post_message(SubtitleListCommitted())
 
     def action_cancel(self) -> None:
         """Tell the app to discard this edit."""
@@ -387,7 +395,7 @@ class ReorderSubtitlesApp(App[str | None]):
             extractor,
             debounce=preview_debounce,
         )
-        self._editing_path: Path | None = None
+        self._draft: SubtitleDraft | None = None
         self._preview_worker: Worker[None] | None = None
 
     def compose(self) -> ComposeResult:
@@ -422,7 +430,11 @@ class ReorderSubtitlesApp(App[str | None]):
         """Return the video SelectionList."""
         return self.query_one("#video-list", VideoList)
 
-    async def _close_subtitle_list(self) -> None:
+    def _subtitle_list(self) -> SubtitleList:
+        """Return the subtitle list."""
+        return self.query_one(SubtitleList)
+
+    async def _close_editor(self) -> None:
         """Remove the subtitle editor and clear the editing state."""
         self._preview_loader.cancel()
         if subtitle_list := list(self.query(SubtitleList)):
@@ -430,7 +442,7 @@ class ReorderSubtitlesApp(App[str | None]):
         self.query_one("#subtitle-content", Horizontal).display = False
         self.query_one(SubtitlePreview).clear_preview()
         self.query_one("#subtitle-title", Label).update("")
-        self._editing_path = None
+        self._draft = None
 
     async def on_video_list_chosen(self, event: VideoListChosen) -> None:
         """Open the subtitle editor for the chosen video.
@@ -441,8 +453,9 @@ class ReorderSubtitlesApp(App[str | None]):
         if not video.committed:
             self.notify(f"{video.label} has no subtitle tracks", severity="warning")
             return
-        await self._close_subtitle_list()
-        self._editing_path = video.path
+        await self._close_editor()
+        draft = SubtitleDraft(video.path, video.committed)
+        self._draft = draft
         self.query_one("#subtitle-title", Label).update(
             f"Subtitles — {video.label}  "
             "(Space toggle · Ctrl+↑/↓ reorder · Enter confirm · Esc revert)",
@@ -450,7 +463,7 @@ class ReorderSubtitlesApp(App[str | None]):
         content = self.query_one("#subtitle-content", Horizontal)
         preview = self.query_one(SubtitlePreview)
         content.display = True
-        subtitle_list = SubtitleList(SubtitleDraft(video.committed), video.label)
+        subtitle_list = SubtitleList(draft)
         content.mount(subtitle_list, before=preview)
         subtitle_list.highlighted = 0
         subtitle_list.focus()
@@ -460,20 +473,41 @@ class ReorderSubtitlesApp(App[str | None]):
 
         :param event: The track highlighted event.
         """
-        if self._editing_path is None:
+        if self._draft is None:
             return
-        video = self.collection.get(self._editing_path)
         preview = self.query_one(SubtitlePreview)
         label = track_label(event.track)
 
         def show_outcome(outcome: SubtitleTextOutcome) -> None:
             self._show_outcome(preview, label, outcome)
 
-        outcome = self._preview_loader.request(video.path, event.track, show_outcome)
+        outcome = self._preview_loader.request(self._draft.path, event.track, show_outcome)
         if outcome is not None:
             self._show_outcome(preview, label, outcome)
             return
         preview.show_loading(label)
+
+    def on_track_toggled(self, event: TrackToggled) -> None:
+        """Toggle the requested track in the current draft.
+
+        :param event: The track toggled event.
+        """
+        if self._draft is None:
+            return
+        self._draft = self._draft.toggle(event.position)
+        self._subtitle_list().show_draft(self._draft, event.position)
+
+    def on_track_moved(self, event: TrackMoved) -> None:
+        """Move the requested track in the current draft.
+
+        :param event: The track moved event.
+        """
+        if self._draft is None:
+            return
+        entry = self._draft.entries[event.position]
+        self._draft = self._draft.move(event.position, event.delta)
+        highlighted = self._draft.entries.index(entry)
+        self._subtitle_list().show_draft(self._draft, highlighted)
 
     @staticmethod
     def _show_outcome(
@@ -492,24 +526,30 @@ class ReorderSubtitlesApp(App[str | None]):
         else:
             preview.show_unavailable(label, outcome.reason)
 
-    async def on_subtitle_list_committed(self, event: SubtitleListCommitted) -> None:
+    async def on_subtitle_list_committed(self, _event: SubtitleListCommitted) -> None:
         """Remember the edited state for the current video.
 
-        :param event: The message containing the committed track entries.
+        :param _event: The commit message.
         """
-        if self._editing_path is None:
+        if self._draft is None:
             return
-        index, updated = self.collection.commit(self._editing_path, event.entries)
-        self._video_list().replace_option_prompt_at_index(index, video_prompt(updated))
-        await self._close_subtitle_list()
-        self._video_list().focus()
+        updated = self.collection.commit(self._draft.path, self._draft.entries)
+        video_list = self._video_list()
+        index = next(
+            index
+            for index in range(len(video_list.options))
+            if video_list.get_option_at_index(index).value == updated.path
+        )
+        video_list.replace_option_prompt_at_index(index, video_prompt(updated))
+        await self._close_editor()
+        video_list.focus()
 
     async def on_subtitle_list_cancelled(self, _event: SubtitleListCancelled) -> None:
         """Discard the edit and return to the video list.
 
         :param _event: The cancellation message.
         """
-        await self._close_subtitle_list()
+        await self._close_editor()
         self._video_list().focus()
 
     async def on_unmount(self) -> None:
@@ -531,8 +571,8 @@ class ReorderSubtitlesApp(App[str | None]):
         if isinstance(self.screen, ConfirmScreen):
             self.screen.dismiss("cancel")
             return
-        if self._editing_path is not None:
-            await self._close_subtitle_list()
+        if self._draft is not None:
+            await self._close_editor()
             self._video_list().focus()
         if not self.collection.has_changes:
             self.exit(None)
