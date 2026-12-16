@@ -1,0 +1,14 @@
+# AGENTS.md
+
+## Documentation
+
+- Biome: https://biomejs.dev/reference/configuration/
+- Lychee: https://lychee.cli.rs/guides/config/
+- Prek: https://prek.j178.dev/llms.txt
+- Ruff: https://docs.astral.sh/ruff/llms.txt
+- ty: https://docs.astral.sh/ty/llms.txt
+- uv: https://docs.astral.sh/uv/llms.txt
+
+## Workflow
+
+When finishing a Python change, run `uv run pytest`.
