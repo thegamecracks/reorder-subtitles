@@ -13,6 +13,9 @@ its codec, language, and title. _Avoid_: subtitle stream, track entry
 **Subtitle text**: The raw SRT text extracted from one subtitle track. _Avoid_: transcript,
 captions, content, preview text
 
+**Subtitle draft**: The editable working copy of one video's subtitle track order and kept/dropped
+state, tied to that video. _Avoid_: draft list, edit buffer
+
 **Subtitle preview**: The read-only pane showing the highlighted subtitle track's subtitle text or
 its loading/unavailable state. _Avoid_: subtitle pane, text area
 
