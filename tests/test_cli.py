@@ -16,39 +16,39 @@ from reorder_subtitles.cli import main
 from tests.conftest import Workspace
 
 
-def _unexpected_app(_videos: object) -> str | None:
+async def _unexpected_app(_videos: object) -> str | None:
     """Fail if the app is launched when it should not be."""
     pytest.fail("app should not have been launched")
 
 
-def _capture_videos(
+async def _capture_videos(
     workspace: Workspace,
     argv: Sequence[str],
 ) -> tuple[int, list[VideoState]]:
     """Run the CLI with an app stub that captures loaded videos."""
     captured: list[VideoState] = []
 
-    def run_app(videos: VideoCollection) -> str | None:
+    async def run_app(videos: VideoCollection) -> str | None:
         """Capture the loaded videos and produce no output."""
         captured.extend(videos)
         return None
 
-    code = main([*argv], ffprobe_runner=workspace.runner, run_app=run_app)
+    code = await main([*argv], ffprobe_runner=workspace.runner, run_app=run_app)
     return code, captured
 
 
-def test_cli_prints_app_result_and_returns_zero(
+async def test_cli_prints_app_result_and_returns_zero(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A successful run prints the app result and exits cleanly."""
     workspace.video("movie.mkv")
 
-    def run_app(_videos: object) -> str | None:
+    async def run_app(_videos: object) -> str | None:
         """Return a canned save summary."""
         return "planned output"
 
-    code = main(
+    code = await main(
         [str(workspace.root)],
         ffprobe_runner=workspace.runner,
         run_app=run_app,
@@ -58,12 +58,12 @@ def test_cli_prints_app_result_and_returns_zero(
     assert (code, captured.out, captured.err) == (0, "planned output\n", "")
 
 
-def test_cli_reports_no_videos_and_returns_two(
+async def test_cli_reports_no_videos_and_returns_two(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """An empty directory reports that no videos were found and exits 2."""
-    code = main(
+    code = await main(
         [str(workspace.root)],
         ffprobe_runner=workspace.runner,
         run_app=_unexpected_app,
@@ -77,14 +77,14 @@ def test_cli_reports_no_videos_and_returns_two(
     )
 
 
-def test_cli_reports_load_error_and_returns_one(
+async def test_cli_reports_load_error_and_returns_one(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A load failure is printed to stderr and returns a failure code."""
     file_path = workspace.file("not-a-directory.txt")
 
-    code = main(
+    code = await main(
         [str(file_path)],
         ffprobe_runner=workspace.runner,
         run_app=_unexpected_app,
@@ -98,7 +98,7 @@ def test_cli_reports_load_error_and_returns_one(
     )
 
 
-def test_cli_reports_missing_ffprobe_and_returns_one(
+async def test_cli_reports_missing_ffprobe_and_returns_one(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -106,7 +106,7 @@ def test_cli_reports_missing_ffprobe_and_returns_one(
     workspace.video("movie.mkv")
     workspace.missing_ffprobe = True
 
-    code = main(
+    code = await main(
         [str(workspace.root)],
         ffprobe_runner=workspace.runner,
         run_app=_unexpected_app,
@@ -120,14 +120,14 @@ def test_cli_reports_missing_ffprobe_and_returns_one(
     )
 
 
-def test_cli_reports_ffprobe_failure_with_stderr_and_returns_one(
+async def test_cli_reports_ffprobe_failure_with_stderr_and_returns_one(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A failing ffprobe command includes its stderr in the error."""
     movie = workspace.video("movie.mkv", returncode=1, stderr="Invalid data found\n")
 
-    code = main(
+    code = await main(
         [str(workspace.root)],
         ffprobe_runner=workspace.runner,
         run_app=_unexpected_app,
@@ -141,14 +141,14 @@ def test_cli_reports_ffprobe_failure_with_stderr_and_returns_one(
     )
 
 
-def test_cli_reports_ffprobe_failure_without_stderr_and_returns_one(
+async def test_cli_reports_ffprobe_failure_without_stderr_and_returns_one(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A failing ffprobe command without stderr reports its exit status."""
     movie = workspace.video("movie.mkv", returncode=2, stderr="")
 
-    code = main(
+    code = await main(
         [str(workspace.root)],
         ffprobe_runner=workspace.runner,
         run_app=_unexpected_app,
@@ -212,7 +212,7 @@ def test_cli_reports_ffprobe_failure_without_stderr_and_returns_one(
         ),
     ],
 )
-def test_cli_reports_malformed_ffprobe_output(
+async def test_cli_reports_malformed_ffprobe_output(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
     stdout: str,
@@ -221,7 +221,7 @@ def test_cli_reports_malformed_ffprobe_output(
     """Malformed ffprobe output becomes a clean CLI error."""
     movie = workspace.video("movie.mkv", stdout=stdout)
 
-    code = main(
+    code = await main(
         [str(workspace.root)],
         ffprobe_runner=workspace.runner,
         run_app=_unexpected_app,
@@ -236,7 +236,7 @@ def test_cli_reports_malformed_ffprobe_output(
         assert fragment in captured.err
 
 
-def test_cli_passes_through_full_pydantic_validation_error(
+async def test_cli_passes_through_full_pydantic_validation_error(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -246,7 +246,7 @@ def test_cli_passes_through_full_pydantic_validation_error(
         stdout=json.dumps({"streams": [{"index": "nope"}]}),
     )
 
-    code = main(
+    code = await main(
         [str(workspace.root)],
         ffprobe_runner=workspace.runner,
         run_app=_unexpected_app,
@@ -266,7 +266,7 @@ def test_cli_passes_through_full_pydantic_validation_error(
     )
 
 
-def test_cli_loads_sorted_videos_with_checked_tracks(
+async def test_cli_loads_sorted_videos_with_checked_tracks(
     workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -286,7 +286,7 @@ def test_cli_loads_sorted_videos_with_checked_tracks(
     workspace.file("notes.txt")
     workspace.file("nested/nested.mkv")
 
-    code, captured = _capture_videos(workspace, [str(workspace.root)])
+    code, captured = await _capture_videos(workspace, [str(workspace.root)])
     output = capsys.readouterr()
 
     assert (code, output.out, output.err) == (0, "", "")
@@ -312,7 +312,7 @@ def test_cli_loads_sorted_videos_with_checked_tracks(
     ]
 
 
-def test_cli_preserves_raw_missing_metadata_and_stream_order(
+async def test_cli_preserves_raw_missing_metadata_and_stream_order(
     workspace: Workspace,
 ) -> None:
     """Missing metadata stays raw without reordering streams."""
@@ -324,7 +324,7 @@ def test_cli_preserves_raw_missing_metadata_and_stream_order(
         ],
     )
 
-    code, captured = _capture_videos(workspace, [str(workspace.root)])
+    code, captured = await _capture_videos(workspace, [str(workspace.root)])
 
     assert code == 0
     assert [
@@ -341,22 +341,22 @@ def test_cli_preserves_raw_missing_metadata_and_stream_order(
     ]
 
 
-def test_cli_treats_empty_ffprobe_output_as_no_tracks(
+async def test_cli_treats_empty_ffprobe_output_as_no_tracks(
     workspace: Workspace,
 ) -> None:
     """Empty ffprobe output produces a video with no subtitle tracks."""
     workspace.video("movie.mkv", stdout="")
 
-    code, captured = _capture_videos(workspace, [str(workspace.root)])
+    code, captured = await _capture_videos(workspace, [str(workspace.root)])
 
     assert (code, captured[0].original, captured[0].committed) == (0, (), ())
 
 
-def test_cli_loads_videos_from_requested_directory(workspace: Workspace) -> None:
+async def test_cli_loads_videos_from_requested_directory(workspace: Workspace) -> None:
     """The parsed directory argument is used to load videos."""
     workspace.video("movie.mkv", [workspace.stream(0)])
 
-    code, captured = _capture_videos(workspace, [str(workspace.root)])
+    code, captured = await _capture_videos(workspace, [str(workspace.root)])
 
     assert (code, [video.path for video in captured]) == (
         0,
@@ -364,7 +364,7 @@ def test_cli_loads_videos_from_requested_directory(workspace: Workspace) -> None
     )
 
 
-def test_cli_defaults_to_current_directory(
+async def test_cli_defaults_to_current_directory(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -372,7 +372,7 @@ def test_cli_defaults_to_current_directory(
     monkeypatch.chdir(workspace.root)
     workspace.video("movie.mkv")
 
-    code, captured = _capture_videos(workspace, [])
+    code, captured = await _capture_videos(workspace, [])
 
     assert (code, [video.path for video in captured]) == (
         0,

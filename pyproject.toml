@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.scripts]
-reorder-subtitles = "reorder_subtitles:main"
+reorder-subtitles = "reorder_subtitles:main_sync"
 
 [dependency-groups]
 dev = [

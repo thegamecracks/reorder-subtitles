@@ -21,16 +21,16 @@ from reorder_subtitles.tui import (
 from tests.conftest import Workspace
 
 
-def _load_videos(workspace: Workspace) -> VideoCollection:
+async def _load_videos(workspace: Workspace) -> VideoCollection:
     """Load videos through the CLI seam so fixtures use real temp files."""
     captured: list[VideoCollection] = []
 
-    def run_app(videos: VideoCollection) -> str | None:
+    async def run_app(videos: VideoCollection) -> str | None:
         """Capture the loaded video collection and produce no output."""
         captured.append(videos)
         return None
 
-    code = main(
+    code = await main(
         [str(workspace.root)],
         ffprobe_runner=workspace.runner,
         run_app=run_app,
@@ -115,7 +115,7 @@ def _install_fake_ffmpeg(
     return commands
 
 
-def _run(
+async def _run(
     videos: VideoCollection,
     scenario: Callable[[ReorderSubtitlesApp, Pilot], Awaitable[None]],
     *,
@@ -132,12 +132,8 @@ def _run(
             preview_debounce=preview_debounce,
         )
 
-    async def run() -> None:
-        """Execute the scenario inside a mounted app."""
-        async with app.run_test() as pilot:
-            await scenario(app, pilot)
-
-    asyncio.run(run())
+    async with app.run_test() as pilot:
+        await scenario(app, pilot)
     return app
 
 
@@ -161,7 +157,7 @@ def _selected_tracks(app: ReorderSubtitlesApp) -> list[int]:
     return list(app.query_one(SubtitleList).selected)
 
 
-def test_startup_focuses_video_list_and_space_is_a_noop(
+async def test_startup_focuses_video_list_and_space_is_a_noop(
     workspace: Workspace,
 ) -> None:
     """Startup highlights the first video and Space does not open an editor."""
@@ -194,10 +190,10 @@ def test_startup_focuses_video_list_and_space_is_a_noop(
             "c.mkv  (1 track)",
         ]
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_opening_video_shows_tracks_labels_and_focus(
+async def test_opening_video_shows_tracks_labels_and_focus(
     workspace: Workspace,
 ) -> None:
     """Opening a video lists its tracks with fallbacks and focuses the editor."""
@@ -223,10 +219,10 @@ def test_opening_video_shows_tracks_labels_and_focus(
             "[3] ass jpn",
         ]
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
+async def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
     workspace: Workspace,
 ) -> None:
     """The preview pane is read-only, non-focusable, and titled with the first track."""
@@ -249,10 +245,10 @@ def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
         assert app.query_one(SubtitleList).has_focus
         assert preview.border_title == "[1] subrip eng — English"
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_preview_title_follows_keyboard_and_mouse_highlight(
+async def test_preview_title_follows_keyboard_and_mouse_highlight(
     workspace: Workspace,
 ) -> None:
     """Moving the highlight with keys or the mouse updates the preview title."""
@@ -280,10 +276,10 @@ def test_preview_title_follows_keyboard_and_mouse_highlight(
         assert len(app.query(SubtitleList)) == 0
         assert preview.border_title == "Subtitle preview"
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_preview_shows_raw_srt_for_highlighted_track(
+async def test_preview_shows_raw_srt_for_highlighted_track(
     workspace: Workspace,
 ) -> None:
     """Highlighting a track loads and shows its raw SRT text."""
@@ -314,10 +310,10 @@ def test_preview_shows_raw_srt_for_highlighted_track(
         assert preview.border_title == "[2] subrip eng — Japanese"
         assert preview.text == second
 
-    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
 
 
-def test_preview_caches_successes_and_failures(workspace: Workspace) -> None:
+async def test_preview_caches_successes_and_failures(workspace: Workspace) -> None:
     """Cached successes and failures display immediately on re-highlight."""
     movie = workspace.video(
         "movie.mkv",
@@ -358,14 +354,14 @@ def test_preview_caches_successes_and_failures(workspace: Workspace) -> None:
         await pilot.pause()
         assert preview.text == first
 
-    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == [
         (movie, 1),
         (movie, 2),
     ]
 
 
-def test_preview_shows_placeholder_for_empty_subtitle_text(
+async def test_preview_shows_placeholder_for_empty_subtitle_text(
     workspace: Workspace,
 ) -> None:
     """An empty extracted track shows a placeholder."""
@@ -379,10 +375,10 @@ def test_preview_shows_placeholder_for_empty_subtitle_text(
 
         assert app.query_one(SubtitlePreview).text == "(no subtitle text)"
 
-    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
 
 
-def test_preview_debounces_highlight_changes(workspace: Workspace) -> None:
+async def test_preview_debounces_highlight_changes(workspace: Workspace) -> None:
     """Only the latest highlighted track is extracted after the debounce."""
     movie = workspace.video(
         "movie.mkv",
@@ -411,15 +407,15 @@ def test_preview_debounces_highlight_changes(workspace: Workspace) -> None:
         assert preview.text == "second"
         assert workspace.extraction_requests == [(movie, 2)]
 
-    _run(
-        _load_videos(workspace),
+    await _run(
+        await _load_videos(workspace),
         scenario,
         extractor=workspace.extractor,
         preview_debounce=0.2,
     )
 
 
-def test_cached_preview_shows_immediately_without_debounce(
+async def test_cached_preview_shows_immediately_without_debounce(
     workspace: Workspace,
 ) -> None:
     """Re-highlighting a cached track bypasses the debounce and loading state."""
@@ -450,15 +446,15 @@ def test_cached_preview_shows_immediately_without_debounce(
         assert preview.text == "first"
         assert workspace.extraction_requests == [(movie, 1)]
 
-    _run(
-        _load_videos(workspace),
+    await _run(
+        await _load_videos(workspace),
         scenario,
         extractor=workspace.extractor,
         preview_debounce=0.2,
     )
 
 
-def test_preview_cancels_stale_load_and_ignores_late_result(
+async def test_preview_cancels_stale_load_and_ignores_late_result(
     workspace: Workspace,
 ) -> None:
     """Changing the highlight cancels the previous extraction and keeps the latest."""
@@ -488,11 +484,11 @@ def test_preview_cancels_stale_load_and_ignores_late_result(
         assert preview.text == "second"
         assert preview.border_title == "[2] subrip eng — Japanese"
 
-    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == [(movie, 1), (movie, 2)]
 
 
-def test_closing_editor_clears_preview_and_cancels_load(
+async def test_closing_editor_clears_preview_and_cancels_load(
     workspace: Workspace,
 ) -> None:
     """Closing the editor clears the preview and discards a pending extraction."""
@@ -513,10 +509,10 @@ def test_closing_editor_clears_preview_and_cancels_load(
         await pilot.pause(0.25)
         assert preview.text == ""
 
-    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
 
 
-def test_preview_reports_bitmap_tracks_without_extracting(
+async def test_preview_reports_bitmap_tracks_without_extracting(
     workspace: Workspace,
 ) -> None:
     """Bitmap subtitle codecs are reported unavailable without invoking extraction."""
@@ -534,11 +530,11 @@ def test_preview_reports_bitmap_tracks_without_extracting(
             "Preview unavailable: bitmap subtitles cannot be previewed"
         )
 
-    _run(_load_videos(workspace), scenario, extractor=workspace.extractor)
+    await _run(await _load_videos(workspace), scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == []
 
 
-def test_ffmpeg_extracts_mapped_stream_and_shows_raw_srt(
+async def test_ffmpeg_extracts_mapped_stream_and_shows_raw_srt(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -556,7 +552,7 @@ def test_ffmpeg_extracts_mapped_stream_and_shows_raw_srt(
         assert app.query_one(SubtitlePreview).text == raw.decode()
         assert process.returncode == 0
 
-    _run(_load_videos(workspace), scenario, extractor=None)
+    await _run(await _load_videos(workspace), scenario, extractor=None)
     assert commands == [
         (
             "ffmpeg",
@@ -574,7 +570,7 @@ def test_ffmpeg_extracts_mapped_stream_and_shows_raw_srt(
     ]
 
 
-def test_ffmpeg_failure_shows_concise_unavailable_message(
+async def test_ffmpeg_failure_shows_concise_unavailable_message(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -595,10 +591,10 @@ def test_ffmpeg_failure_shows_concise_unavailable_message(
             "Preview unavailable: ffmpeg exited with status 2: Invalid data"
         )
 
-    _run(_load_videos(workspace), scenario, extractor=None)
+    await _run(await _load_videos(workspace), scenario, extractor=None)
 
 
-def test_missing_ffmpeg_shows_unavailable_message(
+async def test_missing_ffmpeg_shows_unavailable_message(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -623,10 +619,10 @@ def test_missing_ffmpeg_shows_unavailable_message(
             "Preview unavailable: ffmpeg is required but was not found on PATH"
         )
 
-    _run(_load_videos(workspace), scenario, extractor=None)
+    await _run(await _load_videos(workspace), scenario, extractor=None)
 
 
-def test_cancelling_preview_terminates_ffmpeg_process(
+async def test_cancelling_preview_terminates_ffmpeg_process(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -655,10 +651,10 @@ def test_cancelling_preview_terminates_ffmpeg_process(
         assert first.kill_calls == 0
         assert app.query_one(SubtitlePreview).text == "second"
 
-    _run(_load_videos(workspace), scenario, extractor=None)
+    await _run(await _load_videos(workspace), scenario, extractor=None)
 
 
-def test_cancelling_preview_kills_ffmpeg_after_grace_period(
+async def test_cancelling_preview_kills_ffmpeg_after_grace_period(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -679,10 +675,10 @@ def test_cancelling_preview_kills_ffmpeg_after_grace_period(
         assert process.kill_calls == 1
         assert app.query_one(SubtitlePreview).text == ""
 
-    _run(_load_videos(workspace), scenario, extractor=None)
+    await _run(await _load_videos(workspace), scenario, extractor=None)
 
 
-def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
+async def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -709,10 +705,10 @@ def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
         assert len(app.query(SubtitleList)) == 0
         assert app.query_one("#video-list", VideoList).has_focus
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_committing_toggled_and_reordered_tracks_marks_video_changed(
+async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
     workspace: Workspace,
 ) -> None:
     """Committing an edit updates the prompt and persists when reopened."""
@@ -748,10 +744,10 @@ def test_committing_toggled_and_reordered_tracks_marks_video_changed(
         ]
         assert _selected_tracks(app) == [2]
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
+async def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
     workspace: Workspace,
 ) -> None:
     """Reverting closes the editor without changing committed state."""
@@ -779,10 +775,10 @@ def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
         ]
         assert _selected_tracks(app) == [1, 2]
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_reopening_after_commit_reverts_to_committed_state(
+async def test_reopening_after_commit_reverts_to_committed_state(
     workspace: Workspace,
 ) -> None:
     """Escape restores the state from when the editor opened, not the original."""
@@ -806,10 +802,10 @@ def test_reopening_after_commit_reverts_to_committed_state(
 
         assert _selected_tracks(app) == [2]
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_editing_back_to_original_clears_changed_mark(
+async def test_editing_back_to_original_clears_changed_mark(
     workspace: Workspace,
 ) -> None:
     """Returning to the original state removes the mark and exits prompt-free."""
@@ -831,11 +827,11 @@ def test_editing_back_to_original_clears_changed_mark(
 
         await pilot.press("escape")
 
-    app = _run(_load_videos(workspace), scenario)
+    app = await _run(await _load_videos(workspace), scenario)
     assert app.return_value is None
 
 
-def test_reorder_clamps_at_ends_and_follows_highlight(
+async def test_reorder_clamps_at_ends_and_follows_highlight(
     workspace: Workspace,
 ) -> None:
     """Reordering clamps at boundaries and preserves checked state."""
@@ -897,10 +893,10 @@ def test_reorder_clamps_at_ends_and_follows_highlight(
         await pilot.press("ctrl+up")
         assert app.query_one(SubtitleList).highlighted == 0
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_ctrl_c_discards_open_editor_and_exits_without_changes(
+async def test_ctrl_c_discards_open_editor_and_exits_without_changes(
     workspace: Workspace,
 ) -> None:
     """Ctrl+C with only uncommitted edits discards them and exits."""
@@ -913,11 +909,11 @@ def test_ctrl_c_discards_open_editor_and_exits_without_changes(
         """Open the editor, edit without committing, and press Ctrl+C."""
         await pilot.press("enter", "space", "ctrl+c")
 
-    app = _run(_load_videos(workspace), scenario)
+    app = await _run(await _load_videos(workspace), scenario)
     assert app.return_value is None
 
 
-def test_ctrl_c_discards_open_editor_and_committed_changes(
+async def test_ctrl_c_discards_open_editor_and_committed_changes(
     workspace: Workspace,
 ) -> None:
     """Ctrl+C discards an open editor and committed changes and exits."""
@@ -930,11 +926,11 @@ def test_ctrl_c_discards_open_editor_and_committed_changes(
 
         await pilot.press("down", "enter", "space", "ctrl+c")
 
-    app = _run(_load_videos(workspace), scenario)
+    app = await _run(await _load_videos(workspace), scenario)
     assert app.return_value is None
 
 
-def test_exit_with_changes_shows_modal_and_enter_saves(
+async def test_exit_with_changes_shows_modal_and_enter_saves(
     workspace: Workspace,
 ) -> None:
     """Escape prompts, Save is focused, and Enter returns the save summary."""
@@ -959,7 +955,7 @@ def test_exit_with_changes_shows_modal_and_enter_saves(
 
         await pilot.press("enter")
 
-    app = _run(_load_videos(workspace), scenario)
+    app = await _run(await _load_videos(workspace), scenario)
     assert app.return_value == (
         f"{movie} -> reorder_subtitles_output/movie.mkv\n"
         "  subtitles (in order):\n"
@@ -970,7 +966,7 @@ def test_exit_with_changes_shows_modal_and_enter_saves(
     )
 
 
-def test_save_summary_reports_none_kept_when_all_tracks_dropped(
+async def test_save_summary_reports_none_kept_when_all_tracks_dropped(
     workspace: Workspace,
 ) -> None:
     """Dropping every track shows an empty kept list."""
@@ -984,7 +980,7 @@ def test_save_summary_reports_none_kept_when_all_tracks_dropped(
         await pilot.press("enter", "space", "enter", "escape")
         await pilot.click("#save")
 
-    app = _run(_load_videos(workspace), scenario)
+    app = await _run(await _load_videos(workspace), scenario)
     assert app.return_value == (
         f"{movie} -> reorder_subtitles_output/movie.mkv\n"
         "  subtitles (in order):\n"
@@ -994,7 +990,7 @@ def test_save_summary_reports_none_kept_when_all_tracks_dropped(
     )
 
 
-def test_save_summary_lists_changed_videos_in_list_order(
+async def test_save_summary_lists_changed_videos_in_list_order(
     workspace: Workspace,
 ) -> None:
     """Summary sections follow the video list and omit unchanged videos."""
@@ -1023,7 +1019,7 @@ def test_save_summary_lists_changed_videos_in_list_order(
         await pilot.press("escape")
         await pilot.click("#save")
 
-    app = _run(_load_videos(workspace), scenario)
+    app = await _run(await _load_videos(workspace), scenario)
     assert app.return_value == (
         f"{first} -> reorder_subtitles_output/a.mkv\n"
         "  subtitles (in order):\n"
@@ -1038,7 +1034,7 @@ def test_save_summary_lists_changed_videos_in_list_order(
     )
 
 
-def test_discard_choice_returns_none(workspace: Workspace) -> None:
+async def test_discard_choice_returns_none(workspace: Workspace) -> None:
     """Choosing Discard after Ctrl+C exits without a result."""
     workspace.video("movie.mkv", [workspace.stream(1)])
 
@@ -1047,11 +1043,11 @@ def test_discard_choice_returns_none(workspace: Workspace) -> None:
         await pilot.press("enter", "space", "enter", "escape")
         await pilot.click("#discard")
 
-    app = _run(_load_videos(workspace), scenario)
+    app = await _run(await _load_videos(workspace), scenario)
     assert app.return_value is None
 
 
-def test_cancel_choice_returns_to_app_and_focuses_video_list(
+async def test_cancel_choice_returns_to_app_and_focuses_video_list(
     workspace: Workspace,
 ) -> None:
     """Choosing Cancel dismisses the modal and refocuses the video list."""
@@ -1069,10 +1065,10 @@ def test_cancel_choice_returns_to_app_and_focuses_video_list(
         assert app.query_one("#video-list", VideoList).has_focus
         assert _video_prompts(app) == ["movie.mkv  (1 track) *"]
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_modal_escape_cancels_without_exiting(
+async def test_modal_escape_cancels_without_exiting(
     workspace: Workspace,
 ) -> None:
     """Escape inside the modal returns to the app."""
@@ -1089,10 +1085,10 @@ def test_modal_escape_cancels_without_exiting(
         assert not isinstance(app.screen, ConfirmScreen)
         assert app.query_one("#video-list", VideoList).has_focus
 
-    _run(_load_videos(workspace), scenario)
+    await _run(await _load_videos(workspace), scenario)
 
 
-def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> None:
+async def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> None:
     """Ctrl+C inside the modal exits immediately without saving."""
     workspace.video("movie.mkv", [workspace.stream(1)])
 
@@ -1105,5 +1101,5 @@ def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> None:
 
         await pilot.press("ctrl+c")
 
-    app = _run(_load_videos(workspace), scenario)
+    app = await _run(await _load_videos(workspace), scenario)
     assert app.return_value is None

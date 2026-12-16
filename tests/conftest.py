@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import anyio
 import pytest
 
 from reorder_subtitles._errors import FFmpegError
@@ -135,11 +136,11 @@ class Workspace:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def runner(self, command: Sequence[str]) -> CommandResult:
+    async def runner(self, command: Sequence[str]) -> CommandResult:
         """Return the registered ffprobe result for the probed path."""
         if self.missing_ffprobe:
             raise FileNotFoundError
-        path = Path(command[-1]).resolve()
+        path = await anyio.to_thread.run_sync(Path(command[-1]).resolve)
         if path not in self._responses:
             pytest.fail(f"unexpected ffprobe path: {path}")
         response = self._responses[path]

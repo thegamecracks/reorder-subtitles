@@ -34,8 +34,10 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
+
+import anyio
 
 from ._core import VideoCollection, load_videos
 from ._errors import AppError
@@ -43,21 +45,21 @@ from ._ffprobe import CommandResult, run_command
 from .tui import ReorderSubtitlesApp
 
 
-def run_tui(videos: VideoCollection) -> str | None:
+async def run_tui(videos: VideoCollection) -> str | None:
     """Run the Textual app and return its planned output.
 
     :param videos: The video states to edit in the app.
     :returns:
         The planned save summary, or ``None`` if the user discarded or cancelled.
     """
-    return ReorderSubtitlesApp(videos).run()
+    return await ReorderSubtitlesApp(videos).run_async()
 
 
-def main(
+async def main(
     argv: Sequence[str] | None = None,
     *,
-    ffprobe_runner: Callable[[Sequence[str]], CommandResult] = run_command,
-    run_app: Callable[[VideoCollection], str | None] = run_tui,
+    ffprobe_runner: Callable[[Sequence[str]], Awaitable[CommandResult]] = run_command,
+    run_app: Callable[[VideoCollection], Awaitable[str | None]] = run_tui,
 ) -> int:
     """Parse arguments, probe videos, and run the TUI.
 
@@ -80,7 +82,7 @@ def main(
     args = parser.parse_args(argv)
 
     try:
-        videos = load_videos(args.directory, runner=ffprobe_runner)
+        videos = await load_videos(args.directory, runner=ffprobe_runner)
     except AppError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -89,7 +91,15 @@ def main(
         print(f"No video files found in {args.directory}", file=sys.stderr)
         return 2
 
-    result = run_app(videos)
+    result = await run_app(videos)
     if result:
         print(result)
     return 0
+
+
+def main_sync() -> int:
+    """Run the async CLI entrypoint on AnyIO's asyncio backend.
+
+    :returns: The process exit status code.
+    """
+    return anyio.run(main, backend="asyncio")

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -207,9 +207,9 @@ class VideoCollection:
         return "\n".join(lines)
 
 
-def load_videos(
+async def load_videos(
     directory: Path,
-    runner: Callable[[Sequence[str]], CommandResult] = run_command,
+    runner: Callable[[Sequence[str]], Awaitable[CommandResult]] = run_command,
 ) -> VideoCollection:
     """Probe every supported video in *directory* and build initial state.
 
@@ -221,7 +221,7 @@ def load_videos(
     """
     videos: list[VideoState] = []
     for path in find_videos(directory):
-        tracks = probe_subtitles(path, runner=runner)
+        tracks = await probe_subtitles(path, runner=runner)
         original = tuple(TrackEntry(track=track, checked=True) for track in tracks)
         videos.append(
             VideoState(
