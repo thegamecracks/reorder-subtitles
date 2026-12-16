@@ -22,6 +22,18 @@ from ._core import (
 )
 
 
+class VideoListChosen(Message):
+    """Posted when the user presses Enter on a video."""
+
+    def __init__(self, path: str) -> None:
+        """Store the chosen video's path.
+
+        :param path: The string path of the chosen video.
+        """
+        super().__init__()
+        self.path = path
+
+
 class VideoList(SelectionList[str]):
     """Video picker without checkboxes; Enter opens the highlighted video."""
 
@@ -32,24 +44,13 @@ class VideoList(SelectionList[str]):
         Binding("space", "noop", show=False),
     ]
 
-    class Chosen(Message):
-        """Posted when the user presses Enter on a video."""
-
-        def __init__(self, path: str) -> None:
-            """Store the chosen video's path.
-
-            :param path: The string path of the chosen video.
-            """
-            super().__init__()
-            self.path = path
-
     def action_choose(self) -> None:
-        """Post Chosen for the highlighted option."""
+        """Post VideoListChosen for the highlighted option."""
         index = self.highlighted
         if index is None:
             return
         option = self.get_option_at_index(index)
-        self.post_message(self.Chosen(option.value))
+        self.post_message(VideoListChosen(option.value))
 
     def action_noop(self) -> None:
         """Ignore Space on the video list."""
@@ -70,6 +71,22 @@ class VideoList(SelectionList[str]):
         return super(SelectionList, self).render_line(y)
 
 
+class SubtitleListCommitted(Message):
+    """Posted with the final ordered entries when Enter is pressed."""
+
+    def __init__(self, entries: tuple[TrackEntry, ...]) -> None:
+        """Store the committed entries.
+
+        :param entries: The final ordered track entries.
+        """
+        super().__init__()
+        self.entries = entries
+
+
+class SubtitleListCancelled(Message):
+    """Posted when Escape reverts the edit."""
+
+
 class SubtitleList(SelectionList[int]):
     """Subtitle editor for one video: toggle, reorder, commit, or revert."""
 
@@ -81,20 +98,6 @@ class SubtitleList(SelectionList[int]):
         Binding("enter", "commit", "Confirm"),
         Binding("escape", "cancel", "Revert"),
     ]
-
-    class Committed(Message):
-        """Posted with the final ordered entries when Enter is pressed."""
-
-        def __init__(self, entries: tuple[TrackEntry, ...]) -> None:
-            """Store the committed entries.
-
-            :param entries: The final ordered track entries.
-            """
-            super().__init__()
-            self.entries = entries
-
-    class Cancelled(Message):
-        """Posted when Escape reverts the edit."""
 
     def __init__(self, draft: SubtitleDraft, video_label: str) -> None:
         """Build the list from the draft of a video.
@@ -160,11 +163,11 @@ class SubtitleList(SelectionList[int]):
 
     def action_commit(self) -> None:
         """Tell the app to remember the current draft."""
-        self.post_message(self.Committed(self.draft.entries))
+        self.post_message(SubtitleListCommitted(self.draft.entries))
 
     def action_cancel(self) -> None:
         """Tell the app to discard this edit."""
-        self.post_message(self.Cancelled())
+        self.post_message(SubtitleListCancelled())
 
 
 class ConfirmScreen(ModalScreen[Literal["save", "discard", "cancel"]]):
@@ -310,7 +313,7 @@ class ReorderSubtitlesApp(App[str | None]):
         self.query_one("#subtitle-title", Label).update("")
         self._editing = None
 
-    def on_video_list_chosen(self, event: VideoList.Chosen) -> None:
+    def on_video_list_chosen(self, event: VideoListChosen) -> None:
         """Open the subtitle editor for the chosen video.
 
         :param event: The message containing the chosen video's path.
@@ -331,7 +334,7 @@ class ReorderSubtitlesApp(App[str | None]):
         subtitle_list.highlighted = 0
         subtitle_list.focus()
 
-    def on_subtitle_list_committed(self, event: SubtitleList.Committed) -> None:
+    def on_subtitle_list_committed(self, event: SubtitleListCommitted) -> None:
         """Remember the edited state for the current video.
 
         :param event: The message containing the committed track entries.
@@ -349,7 +352,7 @@ class ReorderSubtitlesApp(App[str | None]):
         self._close_subtitle_list()
         self._video_list().focus()
 
-    def on_subtitle_list_cancelled(self, _event: SubtitleList.Cancelled) -> None:
+    def on_subtitle_list_cancelled(self, _event: SubtitleListCancelled) -> None:
         """Discard the edit and return to the video list.
 
         :param _event: The cancellation message.
