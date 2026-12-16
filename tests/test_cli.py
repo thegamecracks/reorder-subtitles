@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -155,6 +156,60 @@ def test_cli_reports_ffprobe_failure_without_stderr_and_returns_one(
         1,
         "",
         f"error: ffprobe failed for {movie}: exit status 2\n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("stdout", "reason"),
+    [
+        pytest.param(
+            "not json",
+            "Expecting value: line 1 column 1 (char 0)",
+            id="invalid-json",
+        ),
+        pytest.param("[]", "expected a JSON object", id="non-object-payload"),
+        pytest.param(
+            json.dumps({"streams": None}),
+            "streams must be a list",
+            id="streams-null",
+        ),
+        pytest.param(
+            json.dumps({"streams": ["bad"]}),
+            "stream must be an object",
+            id="stream-not-object",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"codec_name": "subrip"}]}),
+            "stream missing index",
+            id="missing-index",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"index": "nope"}]}),
+            "invalid stream index",
+            id="invalid-index",
+        ),
+    ],
+)
+def test_cli_reports_malformed_ffprobe_output(
+    workspace: Workspace,
+    capsys: pytest.CaptureFixture[str],
+    stdout: str,
+    reason: str,
+) -> None:
+    """Malformed ffprobe output becomes a clean CLI error."""
+    movie = workspace.video("movie.mkv", stdout=stdout)
+
+    code = main(
+        [str(workspace.root)],
+        ffprobe_runner=workspace.runner,
+        run_app=_unexpected_app,
+    )
+    captured = capsys.readouterr()
+
+    assert (code, captured.out, captured.err) == (
+        1,
+        "",
+        f"error: ffprobe returned invalid data for {movie}: {reason}\n",
     )
 
 

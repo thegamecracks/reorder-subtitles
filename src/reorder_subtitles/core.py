@@ -153,13 +153,38 @@ def probe_subtitles(
         message = result.stderr.strip() or f"exit status {result.returncode}"
         raise RuntimeError(f"ffprobe failed for {path}: {message}")
 
-    payload = json.loads(result.stdout or "{}")
+    try:
+        payload = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"ffprobe returned invalid data for {path}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError(  # noqa: TRY004 - external data, not caller misuse
+            f"ffprobe returned invalid data for {path}: expected a JSON object",
+        )
+    streams = payload.get("streams", [])
+    if not isinstance(streams, list):
+        raise RuntimeError(  # noqa: TRY004 - external data, not caller misuse
+            f"ffprobe returned invalid data for {path}: streams must be a list",
+        )
+
     tracks: list[Track] = []
-    for stream in payload.get("streams", []):
+    for stream in streams:
+        if not isinstance(stream, dict):
+            raise RuntimeError(  # noqa: TRY004 - external data, not caller misuse
+                f"ffprobe returned invalid data for {path}: stream must be an object",
+            )
+        if "index" not in stream:
+            raise RuntimeError(f"ffprobe returned invalid data for {path}: stream missing index")
+        try:
+            index = int(stream["index"])
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                f"ffprobe returned invalid data for {path}: invalid stream index",
+            ) from exc
         tags = stream.get("tags") or {}
         tracks.append(
             Track(
-                index=int(stream["index"]),
+                index=index,
                 codec=str(stream.get("codec_name") or "?"),
                 language=str(tags.get("language") or "und"),
                 title=str(tags.get("title") or ""),
