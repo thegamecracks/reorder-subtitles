@@ -26,11 +26,13 @@ To drive the TUI, run `uv run reorder-subtitles` under herdr-core. Start the app
 Test behavior through the public CLI and TUI seams only: `main` with fake
 `ffprobe_runner`/`run_app`, and `ReorderSubtitlesApp` driven with `pilot`. Pair real temp dummy
 files with fake ffprobe responses in the `Workspace` fixture; keep tests free of external
-executables. Tests may import internal `_`-prefixed modules for type annotations: the seam rule
-constrains the behavior exercised, not the types referenced. See the `testing` skill for test
-design.
+executables. Tests may import this project's internal `_`-prefixed modules for type annotations: the
+seam rule constrains the behavior exercised, not the types referenced. See the `testing` skill for
+test design.
 
 ## Type annotations
 
-Type every value with its real type, importing internal modules when needed. Use `object` when
+Type every value with its real type, importing this project's internal modules when needed. Define
+third-party signatures with `Protocol` (structural subtyping) instead of importing a library's
+internals for type hints; use `Protocol` for poorly typehinted libraries as well. Use `object` when
 nothing is assumed of a value. Reserve `Any` for values no type can express.
