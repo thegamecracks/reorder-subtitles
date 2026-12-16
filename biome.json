@@ -13,6 +13,9 @@
     "lineWidth": 100
   },
   "markdown": {
+    "formatter": {
+      "proseWrap": "always"
+    },
     "parser": {
       "frontmatter": true
     }

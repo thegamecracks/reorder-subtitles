@@ -2,7 +2,8 @@
 
 A Textual TUI for reordering and toggling subtitle tracks in a flat folder of videos.
 
-It scans a directory for `.mkv`, `.mp4`, and `.webm` files, reads each file's subtitle tracks with `ffprobe`, and lets you interactively change their order and decide which tracks to keep.
+It scans a directory for `.mkv`, `.mp4`, and `.webm` files, reads each file's subtitle tracks with
+`ffprobe`, and lets you interactively change their order and decide which tracks to keep.
 
 ## Requirements
 
@@ -19,7 +20,8 @@ Run directly from the repository:
 uv run reorder-subtitles [DIRECTORY]
 ```
 
-`DIRECTORY` defaults to the current directory. Only files directly inside it are scanned; subdirectories are not traversed.
+`DIRECTORY` defaults to the current directory. Only files directly inside it are scanned;
+subdirectories are not traversed.
 
 ### Controls
 
@@ -41,11 +43,13 @@ Subtitle list:
 
 When exiting with changes, the app shows a **Save / Discard / Cancel** dialog:
 
-- **Save** — prints the planned output under `reorder_subtitles_output/`, including kept tracks in order and dropped tracks
+- **Save** — prints the planned output under `reorder_subtitles_output/`, including kept tracks in
+  order and dropped tracks
 - **Discard** — exits without saving
 - **Cancel** — returns to the app
 
-At present **no files are written**: the Save action only prints what would be saved. Videos whose final state matches the original exit immediately without prompting.
+At present **no files are written**: the Save action only prints what would be saved. Videos whose
+final state matches the original exit immediately without prompting.
 
 ## Development
 
