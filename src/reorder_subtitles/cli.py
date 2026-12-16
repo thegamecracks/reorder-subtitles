@@ -36,6 +36,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .core import CommandResult, VideoState, load_videos, run_command
+from .errors import AppError
 from .tui import ReorderSubtitlesApp
 
 
@@ -77,7 +78,7 @@ def main(
 
     try:
         videos = load_videos(args.directory, runner=ffprobe_runner)
-    except (OSError, RuntimeError, ValueError) as exc:
+    except AppError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

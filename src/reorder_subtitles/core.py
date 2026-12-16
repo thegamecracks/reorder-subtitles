@@ -9,6 +9,15 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .errors import (
+    ExecutableNotFoundError,
+    FFprobeError,
+    FFprobeInvalidDataError,
+    InvalidDirectoryError,
+    TrackMismatchError,
+    TrackPositionError,
+)
+
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
 OUTPUT_DIR = Path("reorder_subtitles_output")
 
@@ -96,10 +105,10 @@ class SubtitleDraft:
         :returns:
             A new draft with the track moved, or this draft if the move
             would leave the list.
-        :raises IndexError: If *position* is out of range.
+        :raises TrackPositionError: If *position* is out of range.
         """
         if not 0 <= position < len(self.entries):
-            raise IndexError("track position out of range")
+            raise TrackPositionError
         target = position + delta
         if not 0 <= target < len(self.entries):
             return self
@@ -139,13 +148,13 @@ class VideoState:
 
         :param entries: The ordered track entries to commit.
         :returns: A new video state with the given committed entries.
-        :raises ValueError:
+        :raises TrackMismatchError:
             If *entries* does not contain exactly the same tracks as the original state.
         """
         if Counter(entry.track for entry in entries) != Counter(
             entry.track for entry in self.original
         ):
-            raise ValueError("committed entries must contain the same tracks as original")
+            raise TrackMismatchError
         return VideoState(self.path, self.original, tuple(entries))
 
 
@@ -154,10 +163,10 @@ def find_videos(directory: Path) -> list[Path]:
 
     :param directory: The directory to scan for video files.
     :returns: The matching video file paths sorted by filename.
-    :raises NotADirectoryError: If *directory* is not a directory.
+    :raises InvalidDirectoryError: If *directory* is not a directory.
     """
     if not directory.is_dir():
-        raise NotADirectoryError(f"Not a directory: {directory}")
+        raise InvalidDirectoryError(directory)
     return sorted(
         (
             path
@@ -177,9 +186,9 @@ def probe_subtitles(
     :param path: The video file to probe.
     :param runner: The callable used to execute the ffprobe command.
     :returns: The discovered subtitle tracks in stream order.
-    :raises RuntimeError:
-        If ffprobe is not found, exits with an error, or
-        returns invalid data.
+    :raises ExecutableNotFoundError: If ffprobe is not found on PATH.
+    :raises FFprobeError: If ffprobe exits with an error.
+    :raises FFprobeInvalidDataError: If ffprobe returns invalid data.
     """
     command = [
         "ffprobe",
@@ -196,39 +205,30 @@ def probe_subtitles(
     try:
         result = runner(command)
     except FileNotFoundError as exc:
-        raise RuntimeError("ffprobe is required but was not found on PATH") from exc
+        raise ExecutableNotFoundError("ffprobe") from exc
     if result.returncode != 0:
-        message = result.stderr.strip() or f"exit status {result.returncode}"
-        raise RuntimeError(f"ffprobe failed for {path}: {message}")
+        raise FFprobeError(path, returncode=result.returncode, stderr=result.stderr)
 
     try:
         payload = json.loads(result.stdout or "{}")
     except json.JSONDecodeError as exc:
-        raise RuntimeError(f"ffprobe returned invalid data for {path}: {exc}") from exc
+        raise FFprobeInvalidDataError(path, str(exc)) from exc
     if not isinstance(payload, dict):
-        raise RuntimeError(  # noqa: TRY004 - external data, not caller misuse
-            f"ffprobe returned invalid data for {path}: expected a JSON object",
-        )
+        raise FFprobeInvalidDataError(path, "expected a JSON object")
     streams = payload.get("streams", [])
     if not isinstance(streams, list):
-        raise RuntimeError(  # noqa: TRY004 - external data, not caller misuse
-            f"ffprobe returned invalid data for {path}: streams must be a list",
-        )
+        raise FFprobeInvalidDataError(path, "streams must be a list")
 
     tracks: list[Track] = []
     for stream in streams:
         if not isinstance(stream, dict):
-            raise RuntimeError(  # noqa: TRY004 - external data, not caller misuse
-                f"ffprobe returned invalid data for {path}: stream must be an object",
-            )
+            raise FFprobeInvalidDataError(path, "stream must be an object")
         if "index" not in stream:
-            raise RuntimeError(f"ffprobe returned invalid data for {path}: stream missing index")
+            raise FFprobeInvalidDataError(path, "stream missing index")
         try:
             index = int(stream["index"])
         except (TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"ffprobe returned invalid data for {path}: invalid stream index",
-            ) from exc
+            raise FFprobeInvalidDataError(path, "invalid stream index") from exc
         tags = stream.get("tags") or {}
         tracks.append(
             Track(
@@ -250,8 +250,8 @@ def load_videos(
     :param directory: The directory containing the video files.
     :param runner: The callable used to execute ffprobe commands.
     :returns: The initial state for each discovered video.
-    :raises NotADirectoryError: If *directory* is not a directory.
-    :raises RuntimeError: If probing any video fails.
+    :raises InvalidDirectoryError: If *directory* is not a directory.
+    :raises AppError: If probing any video fails.
     """
     videos: list[VideoState] = []
     for path in find_videos(directory):
