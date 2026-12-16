@@ -1,67 +1,90 @@
-"""Tests for the CLI entrypoint."""
+"""Tests for the public CLI boundary."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from reorder_subtitles.cli import main
-from reorder_subtitles.core import CommandResult, VideoState
+from tests.conftest import Workspace
 
 
-def _unexpected_app(_videos: list[VideoState]) -> str | None:
+def _unexpected_app(_videos: list[Any]) -> str | None:
     """Fail if the app is launched when it should not be."""
     raise AssertionError("app should not have been launched")
 
 
+def _capture_videos(
+    workspace: Workspace,
+    argv: Sequence[str],
+) -> tuple[int, list[Any]]:
+    """Run the CLI with an app stub that captures loaded videos."""
+    captured: list[Any] = []
+
+    def run_app(videos: list[Any]) -> str | None:
+        """Capture the loaded videos and produce no output."""
+        captured.extend(videos)
+        return None
+
+    code = main([*argv], ffprobe_runner=workspace.runner, run_app=run_app)
+    return code, captured
+
+
 def test_cli_prints_app_result_and_returns_zero(
-    tmp_path: Path,
+    workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A successful run prints the app result and exits cleanly."""
-    (tmp_path / "movie.mkv").touch()
+    workspace.video("movie.mkv")
 
-    def runner(_command: Sequence[str]) -> CommandResult:
-        """Return a video with no subtitle tracks."""
-        return CommandResult(returncode=0, stdout=json.dumps({"streams": []}), stderr="")
-
-    def run_app(_videos: list[VideoState]) -> str | None:
+    def run_app(_videos: list[Any]) -> str | None:
         """Return a canned save summary."""
         return "planned output"
 
-    code = main([str(tmp_path)], ffprobe_runner=runner, run_app=run_app)
+    code = main(
+        [str(workspace.root)],
+        ffprobe_runner=workspace.runner,
+        run_app=run_app,
+    )
     captured = capsys.readouterr()
 
     assert (code, captured.out, captured.err) == (0, "planned output\n", "")
 
 
 def test_cli_reports_no_videos_and_returns_zero(
-    tmp_path: Path,
+    workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """An empty directory reports that no videos were found."""
-    code = main([str(tmp_path)], run_app=_unexpected_app)
+    code = main(
+        [str(workspace.root)],
+        ffprobe_runner=workspace.runner,
+        run_app=_unexpected_app,
+    )
     captured = capsys.readouterr()
 
     assert (code, captured.out, captured.err) == (
         0,
         "",
-        f"No video files found in {tmp_path}\n",
+        f"No video files found in {workspace.root}\n",
     )
 
 
 def test_cli_reports_load_error_and_returns_one(
-    tmp_path: Path,
+    workspace: Workspace,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A load failure is printed to stderr and returns a failure code."""
-    file_path = tmp_path / "not-a-directory.txt"
-    file_path.touch()
+    file_path = workspace.file("not-a-directory.txt")
 
-    code = main([str(file_path)], run_app=_unexpected_app)
+    code = main(
+        [str(file_path)],
+        ffprobe_runner=workspace.runner,
+        run_app=_unexpected_app,
+    )
     captured = capsys.readouterr()
 
     assert (code, captured.out, captured.err) == (
@@ -71,50 +94,179 @@ def test_cli_reports_load_error_and_returns_one(
     )
 
 
-def test_cli_loads_videos_from_requested_directory(tmp_path: Path) -> None:
+def test_cli_reports_missing_ffprobe_and_returns_one(
+    workspace: Workspace,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A missing ffprobe executable becomes a clean CLI error."""
+    workspace.video("movie.mkv")
+    workspace.missing_ffprobe = True
+
+    code = main(
+        [str(workspace.root)],
+        ffprobe_runner=workspace.runner,
+        run_app=_unexpected_app,
+    )
+    captured = capsys.readouterr()
+
+    assert (code, captured.out, captured.err) == (
+        1,
+        "",
+        "error: ffprobe is required but was not found on PATH\n",
+    )
+
+
+def test_cli_reports_ffprobe_failure_with_stderr_and_returns_one(
+    workspace: Workspace,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failing ffprobe command includes its stderr in the error."""
+    movie = workspace.video("movie.mkv", returncode=1, stderr="Invalid data found\n")
+
+    code = main(
+        [str(workspace.root)],
+        ffprobe_runner=workspace.runner,
+        run_app=_unexpected_app,
+    )
+    captured = capsys.readouterr()
+
+    assert (code, captured.out, captured.err) == (
+        1,
+        "",
+        f"error: ffprobe failed for {movie}: Invalid data found\n",
+    )
+
+
+def test_cli_reports_ffprobe_failure_without_stderr_and_returns_one(
+    workspace: Workspace,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failing ffprobe command without stderr reports its exit status."""
+    movie = workspace.video("movie.mkv", returncode=2, stderr="")
+
+    code = main(
+        [str(workspace.root)],
+        ffprobe_runner=workspace.runner,
+        run_app=_unexpected_app,
+    )
+    captured = capsys.readouterr()
+
+    assert (code, captured.out, captured.err) == (
+        1,
+        "",
+        f"error: ffprobe failed for {movie}: exit status 2\n",
+    )
+
+
+def test_cli_loads_sorted_videos_with_checked_tracks(
+    workspace: Workspace,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Supported videos load in filename order with all tracks checked."""
+    workspace.video(
+        "c.webm",
+        [workspace.stream(5, language="spa", title="Spanish")],
+    )
+    workspace.video(
+        "a.mp4",
+        [
+            workspace.stream(2, title="English"),
+            workspace.stream(3, codec="ass", language="jpn", title="Japanese"),
+        ],
+    )
+    workspace.video("UPPER.MKV", [workspace.stream(0)])
+    workspace.file("notes.txt")
+    workspace.file("nested/nested.mkv")
+
+    code, captured = _capture_videos(workspace, [str(workspace.root)])
+    output = capsys.readouterr()
+
+    assert (code, output.out, output.err) == (0, "", "")
+    assert [video.path for video in captured] == [
+        workspace.root / "UPPER.MKV",
+        workspace.root / "a.mp4",
+        workspace.root / "c.webm",
+    ]
+    movie = captured[1]
+    assert movie.original == movie.committed
+    assert [
+        (
+            entry.track.index,
+            entry.track.codec,
+            entry.track.language,
+            entry.track.title,
+            entry.checked,
+        )
+        for entry in movie.original
+    ] == [
+        (2, "subrip", "eng", "English", True),
+        (3, "ass", "jpn", "Japanese", True),
+    ]
+
+
+def test_cli_defaults_missing_metadata_and_preserves_stream_order(
+    workspace: Workspace,
+) -> None:
+    """Missing metadata falls back to placeholders without reordering streams."""
+    workspace.video(
+        "movie.mkv",
+        [
+            {"index": 0},
+            {"index": 1, "codec_name": "ass", "tags": {"language": "", "title": ""}},
+        ],
+    )
+
+    code, captured = _capture_videos(workspace, [str(workspace.root)])
+
+    assert code == 0
+    assert [
+        (
+            entry.track.index,
+            entry.track.codec,
+            entry.track.language,
+            entry.track.title,
+        )
+        for entry in captured[0].original
+    ] == [
+        (0, "?", "und", ""),
+        (1, "ass", "und", ""),
+    ]
+
+
+def test_cli_treats_empty_ffprobe_output_as_no_tracks(
+    workspace: Workspace,
+) -> None:
+    """Empty ffprobe output produces a video with no subtitle tracks."""
+    workspace.video("movie.mkv", stdout="")
+
+    code, captured = _capture_videos(workspace, [str(workspace.root)])
+
+    assert (code, captured[0].original, captured[0].committed) == (0, (), ())
+
+
+def test_cli_loads_videos_from_requested_directory(workspace: Workspace) -> None:
     """The parsed directory argument is used to load videos."""
-    (tmp_path / "movie.mkv").touch()
-    seen: list[list[VideoState]] = []
+    workspace.video("movie.mkv", [workspace.stream(0)])
 
-    def runner(_command: Sequence[str]) -> CommandResult:
-        """Return a video with one subtitle track."""
-        stdout = json.dumps({"streams": [{"index": 0}]})
-        return CommandResult(returncode=0, stdout=stdout, stderr="")
+    code, captured = _capture_videos(workspace, [str(workspace.root)])
 
-    def run_app(videos: list[VideoState]) -> str | None:
-        """Capture the loaded videos."""
-        seen.append(videos)
-        return None
-
-    code = main([str(tmp_path)], ffprobe_runner=runner, run_app=run_app)
-
-    assert (code, [video.path for video in seen[0]]) == (
+    assert (code, [video.path for video in captured]) == (
         0,
-        [tmp_path / "movie.mkv"],
+        [workspace.root / "movie.mkv"],
     )
 
 
 def test_cli_defaults_to_current_directory(
-    tmp_path: Path,
+    workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Omitting the directory argument scans the current working directory."""
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "movie.mkv").touch()
-    seen: list[list[VideoState]] = []
+    monkeypatch.chdir(workspace.root)
+    workspace.video("movie.mkv")
 
-    def runner(_command: Sequence[str]) -> CommandResult:
-        """Return a video with no subtitle tracks."""
-        return CommandResult(returncode=0, stdout=json.dumps({"streams": []}), stderr="")
+    code, captured = _capture_videos(workspace, [])
 
-    def run_app(videos: list[VideoState]) -> str | None:
-        """Capture the loaded videos."""
-        seen.append(videos)
-        return None
-
-    code = main([], ffprobe_runner=runner, run_app=run_app)
-
-    assert (code, [video.path for video in seen[0]]) == (
+    assert (code, [video.path for video in captured]) == (
         0,
         [Path("movie.mkv")],
     )
