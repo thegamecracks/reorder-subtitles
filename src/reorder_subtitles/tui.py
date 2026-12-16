@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
+import contextlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal
 
+import anyio
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
@@ -15,6 +17,7 @@ from textual.screen import ModalScreen
 from textual.strip import Strip
 from textual.widgets import Button, Footer, Label, SelectionList, TextArea
 from textual.widgets.selection_list import Selection
+from textual.worker import Worker, WorkerCancelled
 
 from ._core import (
     SubtitleDraft,
@@ -30,7 +33,18 @@ from ._preview import (
     SubtitleTextCache,
     SubtitleTextLoaded,
     SubtitleTextOutcome,
+    SubtitleTextUnavailable,
 )
+
+
+@dataclass(frozen=True)
+class _PreviewRequest:
+    """One pending subtitle preview extraction."""
+
+    path: Path
+    track: Track
+    label: str
+    generation: int
 
 
 class VideoListChosen(Message):
@@ -385,8 +399,12 @@ class ReorderSubtitlesApp(App[str | None]):
         self._subtitle_text_cache = SubtitleTextCache(extractor)
         self._preview_debounce = preview_debounce
         self._editing_path: Path | None = None
-        self._preview_task: asyncio.Task[None] | None = None
         self._preview_generation = 0
+        self._preview_wakeup = anyio.Event()
+        self._preview_request: _PreviewRequest | None = None
+        self._preview_scope: anyio.CancelScope | None = None
+        self._preview_stopping = False
+        self._preview_worker: Worker[None] | None = None
 
     def compose(self) -> ComposeResult:
         """Show the video list, subtitle panel placeholder, and footer."""
@@ -404,12 +422,17 @@ class ReorderSubtitlesApp(App[str | None]):
         yield Footer()
 
     def on_mount(self) -> None:
-        """Focus the video list and highlight the first video."""
+        """Focus the video list, highlight the first video, and start the preview worker."""
         self.query_one("#subtitle-content", Horizontal).display = False
         video_list = self.query_one("#video-list", VideoList)
         if self.collection:
             video_list.highlighted = 0
         video_list.focus()
+        self._preview_worker = self.run_worker(
+            self._run_preview_worker(),
+            name="preview",
+            group="preview",
+        )
 
     def _video_list(self) -> VideoList:
         """Return the video SelectionList."""
@@ -421,9 +444,9 @@ class ReorderSubtitlesApp(App[str | None]):
         :returns: The incremented preview generation token.
         """
         self._preview_generation += 1
-        if self._preview_task is not None:
-            self._preview_task.cancel()
-            self._preview_task = None
+        self._preview_request = None
+        if self._preview_scope is not None:
+            self._preview_scope.cancel()
         return self._preview_generation
 
     async def _close_subtitle_list(self) -> None:
@@ -473,9 +496,6 @@ class ReorderSubtitlesApp(App[str | None]):
         )
         if track is None:
             return
-        previous_task = self._preview_task
-        if previous_task is not None:
-            previous_task.cancel()
         generation = self._cancel_preview_load()
         preview = self.query_one(SubtitlePreview)
         label = track_label(track)
@@ -483,38 +503,64 @@ class ReorderSubtitlesApp(App[str | None]):
             self._show_outcome(preview, label, outcome)
             return
         preview.show_loading(label)
-        self._preview_task = asyncio.create_task(
-            self._load_preview(video.path, track, label, generation, previous_task),
+        self._preview_request = _PreviewRequest(
+            path=video.path,
+            track=track,
+            label=label,
+            generation=generation,
         )
+        self._preview_wakeup.set()
 
-    async def _load_preview(
-        self,
-        path: Path,
-        track: Track,
-        label: str,
-        generation: int,
-        previous_task: asyncio.Task[None] | None,
-    ) -> None:
-        """Extract *track*'s text and show it if it is still the current highlight.
+    async def _run_preview_worker(self) -> None:
+        """Extract requested tracks one at a time until the app unmounts."""
+        while not self._preview_stopping:
+            await self._preview_wakeup.wait()
+            self._preview_wakeup = anyio.Event()
+            request = self._preview_request
+            self._preview_request = None
+            if request is None:
+                continue
+            with anyio.CancelScope() as scope:
+                self._preview_scope = scope
+                try:
+                    await self._load_preview(request)
+                except Exception as error:  # noqa: BLE001 - keep the worker alive
+                    self._show_unexpected_error(request, error)
+                finally:
+                    if self._preview_scope is scope:
+                        self._preview_scope = None
 
-        :param path: The video file containing the track.
-        :param track: The subtitle track to extract.
-        :param label: The display label of the subtitle track.
-        :param generation: The preview generation that requested this load.
-        :param previous_task: The cancelled load to wait for before extracting.
+    async def _load_preview(self, request: _PreviewRequest) -> None:
+        """Extract the requested track's text and show it if still current.
+
+        :param request: The preview request to process.
         """
-        if previous_task is not None:
-            await asyncio.gather(previous_task, return_exceptions=True)
-        if generation != self._preview_generation:
+        if request.generation != self._preview_generation:
             return
         if self._preview_debounce > 0:
-            await asyncio.sleep(self._preview_debounce)
-        if generation != self._preview_generation:
+            await anyio.sleep(self._preview_debounce)
+        if request.generation != self._preview_generation:
             return
-        outcome = await self._subtitle_text_cache.load(path, track)
-        if generation != self._preview_generation or self._editing_path != path:
+        outcome = await self._subtitle_text_cache.load(request.path, request.track)
+        if request.generation != self._preview_generation or self._editing_path != request.path:
             return
-        self._show_outcome(self.query_one(SubtitlePreview), label, outcome)
+        self._show_outcome(self.query_one(SubtitlePreview), request.label, outcome)
+
+    def _show_unexpected_error(
+        self,
+        request: _PreviewRequest,
+        error: Exception,
+    ) -> None:
+        """Show an unexpected extraction error if *request* is still current.
+
+        :param request: The preview request that failed.
+        :param error: The unexpected error raised during extraction.
+        """
+        if request.generation != self._preview_generation or self._editing_path != request.path:
+            return
+        detail = str(error) or type(error).__name__
+        outcome = SubtitleTextUnavailable(f"unexpected error: {detail}")
+        self._show_outcome(self.query_one(SubtitlePreview), request.label, outcome)
 
     @staticmethod
     def _show_outcome(
@@ -553,9 +599,14 @@ class ReorderSubtitlesApp(App[str | None]):
         await self._close_subtitle_list()
         self._video_list().focus()
 
-    def on_unmount(self) -> None:
-        """Cancel any in-flight preview load when the app exits."""
+    async def on_unmount(self) -> None:
+        """Cancel any in-flight preview load and wait for cleanup on exit."""
+        self._preview_stopping = True
         self._cancel_preview_load()
+        self._preview_wakeup.set()
+        if self._preview_worker is not None:
+            with contextlib.suppress(WorkerCancelled):
+                await self._preview_worker.wait()
 
     def action_force_exit(self) -> None:
         """Exit immediately, discarding all changes."""

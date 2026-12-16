@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -114,7 +113,7 @@ class Workspace:
             pytest.fail(f"unexpected extraction: {path} track {stream_index}")
         response = self._extractions[(path, stream_index)]
         if response.delay:
-            await asyncio.sleep(response.delay)
+            await anyio.sleep(response.delay)
         if response.returncode != 0:
             raise FFmpegError(
                 path,
