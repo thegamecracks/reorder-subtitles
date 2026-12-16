@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal
 
-import anyio
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
@@ -30,21 +28,10 @@ from ._ffmpeg import extract_subtitle_text
 from ._ffprobe import Track
 from ._preview import (
     SubtitleExtractor,
-    SubtitleTextCache,
+    SubtitlePreviewLoader,
     SubtitleTextLoaded,
     SubtitleTextOutcome,
-    SubtitleTextUnavailable,
 )
-
-
-@dataclass(frozen=True)
-class _PreviewRequest:
-    """One pending subtitle preview extraction."""
-
-    path: Path
-    track: Track
-    label: str
-    generation: int
 
 
 class VideoListChosen(Message):
@@ -115,13 +102,13 @@ class SubtitleListCancelled(Message):
 class TrackHighlighted(Message):
     """Posted when the highlighted subtitle track changes."""
 
-    def __init__(self, track_index: int) -> None:
-        """Store the highlighted track's stream index.
+    def __init__(self, track: Track) -> None:
+        """Store the highlighted subtitle track.
 
-        :param track_index: The stream index of the highlighted subtitle track.
+        :param track: The highlighted subtitle track.
         """
         super().__init__()
-        self.track_index = track_index
+        self.track = track
 
 
 class SubtitlePreview(TextArea):
@@ -216,7 +203,7 @@ class SubtitleList(SelectionList[int]):
         if highlighted is None or not 0 <= highlighted < len(self.draft.entries):
             return
         self.post_message(
-            TrackHighlighted(self.draft.entries[highlighted].track.index),
+            TrackHighlighted(self.draft.entries[highlighted].track),
         )
 
     def on_mouse_move(self, event: events.MouseMove) -> None:
@@ -396,14 +383,11 @@ class ReorderSubtitlesApp(App[str | None]):
         """
         super().__init__()
         self.collection = videos
-        self._subtitle_text_cache = SubtitleTextCache(extractor)
-        self._preview_debounce = preview_debounce
+        self._preview_loader = SubtitlePreviewLoader(
+            extractor,
+            debounce=preview_debounce,
+        )
         self._editing_path: Path | None = None
-        self._preview_generation = 0
-        self._preview_wakeup = anyio.Event()
-        self._preview_request: _PreviewRequest | None = None
-        self._preview_scope: anyio.CancelScope | None = None
-        self._preview_stopping = False
         self._preview_worker: Worker[None] | None = None
 
     def compose(self) -> ComposeResult:
@@ -429,7 +413,7 @@ class ReorderSubtitlesApp(App[str | None]):
             video_list.highlighted = 0
         video_list.focus()
         self._preview_worker = self.run_worker(
-            self._run_preview_worker(),
+            self._preview_loader.run(),
             name="preview",
             group="preview",
         )
@@ -438,20 +422,9 @@ class ReorderSubtitlesApp(App[str | None]):
         """Return the video SelectionList."""
         return self.query_one("#video-list", VideoList)
 
-    def _cancel_preview_load(self) -> int:
-        """Cancel any pending preview load and return the new generation.
-
-        :returns: The incremented preview generation token.
-        """
-        self._preview_generation += 1
-        self._preview_request = None
-        if self._preview_scope is not None:
-            self._preview_scope.cancel()
-        return self._preview_generation
-
     async def _close_subtitle_list(self) -> None:
         """Remove the subtitle editor and clear the editing state."""
-        self._cancel_preview_load()
+        self._preview_loader.cancel()
         if subtitle_list := list(self.query(SubtitleList)):
             await subtitle_list[0].remove()
         self.query_one("#subtitle-content", Horizontal).display = False
@@ -490,77 +463,17 @@ class ReorderSubtitlesApp(App[str | None]):
         if self._editing_path is None:
             return
         video = self.collection.get(self._editing_path)
-        track = next(
-            (entry.track for entry in video.committed if entry.track.index == event.track_index),
-            None,
-        )
-        if track is None:
-            return
-        generation = self._cancel_preview_load()
         preview = self.query_one(SubtitlePreview)
-        label = track_label(track)
-        if (outcome := self._subtitle_text_cache.get(video.path, track)) is not None:
+        label = track_label(event.track)
+
+        def show_outcome(outcome: SubtitleTextOutcome) -> None:
+            self._show_outcome(preview, label, outcome)
+
+        outcome = self._preview_loader.request(video.path, event.track, show_outcome)
+        if outcome is not None:
             self._show_outcome(preview, label, outcome)
             return
         preview.show_loading(label)
-        self._preview_request = _PreviewRequest(
-            path=video.path,
-            track=track,
-            label=label,
-            generation=generation,
-        )
-        self._preview_wakeup.set()
-
-    async def _run_preview_worker(self) -> None:
-        """Extract requested tracks one at a time until the app unmounts."""
-        while not self._preview_stopping:
-            await self._preview_wakeup.wait()
-            self._preview_wakeup = anyio.Event()
-            request = self._preview_request
-            self._preview_request = None
-            if request is None:
-                continue
-            with anyio.CancelScope() as scope:
-                self._preview_scope = scope
-                try:
-                    await self._load_preview(request)
-                except Exception as error:  # noqa: BLE001 - keep the worker alive
-                    self._show_unexpected_error(request, error)
-                finally:
-                    if self._preview_scope is scope:
-                        self._preview_scope = None
-
-    async def _load_preview(self, request: _PreviewRequest) -> None:
-        """Extract the requested track's text and show it if still current.
-
-        :param request: The preview request to process.
-        """
-        if request.generation != self._preview_generation:
-            return
-        if self._preview_debounce > 0:
-            await anyio.sleep(self._preview_debounce)
-        if request.generation != self._preview_generation:
-            return
-        outcome = await self._subtitle_text_cache.load(request.path, request.track)
-        if request.generation != self._preview_generation or self._editing_path != request.path:
-            return
-        self._show_outcome(self.query_one(SubtitlePreview), request.label, outcome)
-
-    def _show_unexpected_error(
-        self,
-        request: _PreviewRequest,
-        error: Exception,
-    ) -> None:
-        """Show an unexpected extraction error if *request* is still current.
-
-        :param request: The preview request that failed.
-        :param error: The unexpected error raised during extraction.
-        """
-        if request.generation != self._preview_generation or self._editing_path != request.path:
-            return
-        detail = str(error) or type(error).__name__
-        outcome = SubtitleTextUnavailable(f"unexpected error: {detail}")
-        self._show_outcome(self.query_one(SubtitlePreview), request.label, outcome)
 
     @staticmethod
     def _show_outcome(
@@ -601,16 +514,16 @@ class ReorderSubtitlesApp(App[str | None]):
 
     async def on_unmount(self) -> None:
         """Cancel any in-flight preview load and wait for cleanup on exit."""
-        self._preview_stopping = True
-        self._cancel_preview_load()
-        self._preview_wakeup.set()
         if self._preview_worker is not None:
+            if not self._preview_worker.is_cancelled:
+                self._preview_worker.cancel()
             with contextlib.suppress(WorkerCancelled):
                 await self._preview_worker.wait()
+        else:
+            self._preview_loader.cancel()
 
     def action_force_exit(self) -> None:
         """Exit immediately, discarding all changes."""
-        self._cancel_preview_load()
         self.exit(None)
 
     async def action_request_exit(self) -> None:
