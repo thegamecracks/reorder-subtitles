@@ -60,6 +60,7 @@ final state matches the original exit immediately without prompting.
 ```bash
 uv run ruff check
 uv run ty check
+uv run pytest
 ```
 
 The implementation is split into `core.py` (subtitle discovery, probing, state, and formatting),
