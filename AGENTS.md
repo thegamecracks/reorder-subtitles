@@ -1,6 +1,6 @@
 # AGENTS.md
 
-## Documentation
+## Tools
 
 - Biome: https://biomejs.dev/reference/configuration/
 - Lychee: https://lychee.cli.rs/guides/config/
@@ -8,6 +8,10 @@
 - Ruff: https://docs.astral.sh/ruff/llms.txt
 - ty: https://docs.astral.sh/ty/llms.txt
 - uv: https://docs.astral.sh/uv/llms.txt
+
+## Python Libraries
+
+- Textual: https://textual.textualize.io/guide/
 
 ## Workflow
 
