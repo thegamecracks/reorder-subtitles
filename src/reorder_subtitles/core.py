@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,19 +62,56 @@ class TrackEntry:
     checked: bool
 
 
-@dataclass
+@dataclass(frozen=True)
+class SubtitleDraft:
+    """An immutable editable view of one video's subtitle entries."""
+
+    entries: tuple[TrackEntry, ...]
+
+    def toggle(self, position: int) -> SubtitleDraft:
+        """Return a draft with the track at *position* toggled."""
+        entry = self.entries[position]
+        entries = list(self.entries)
+        entries[position] = TrackEntry(entry.track, not entry.checked)
+        return SubtitleDraft(tuple(entries))
+
+    def move(self, position: int, delta: int) -> SubtitleDraft:
+        """Return a draft with the track at *position* moved by *delta*."""
+        if not 0 <= position < len(self.entries):
+            raise IndexError("track position out of range")
+        target = position + delta
+        if not 0 <= target < len(self.entries):
+            return self
+        entries = list(self.entries)
+        entries[position], entries[target] = entries[target], entries[position]
+        return SubtitleDraft(tuple(entries))
+
+
+@dataclass(frozen=True)
 class VideoState:
     """Original and committed subtitle state for one video."""
 
     path: Path
-    label: str
-    original: list[TrackEntry]
-    committed: list[TrackEntry]
+    original: tuple[TrackEntry, ...]
+    committed: tuple[TrackEntry, ...]
+
+    @property
+    def label(self) -> str:
+        """Return the video filename used in lists and summaries."""
+        return self.path.name
 
     @property
     def changed(self) -> bool:
         """Whether the committed state differs from the original state."""
         return self.committed != self.original
+
+    def with_committed(self, entries: Sequence[TrackEntry]) -> VideoState:
+        """Return a new state with *entries* committed after validating tracks."""
+        if Counter(entry.track for entry in entries) != Counter(
+            entry.track for entry in self.original
+        ):
+            raise ValueError("committed entries must contain the same tracks as original")
+        return VideoState(self.path, self.original, tuple(entries))
 
 
 def find_videos(directory: Path) -> list[Path]:
@@ -138,13 +176,12 @@ def load_videos(
     videos: list[VideoState] = []
     for path in find_videos(directory):
         tracks = probe_subtitles(path, runner=runner)
-        original = [TrackEntry(track=track, checked=True) for track in tracks]
+        original = tuple(TrackEntry(track=track, checked=True) for track in tracks)
         videos.append(
             VideoState(
                 path=path,
-                label=path.name,
                 original=original,
-                committed=list(original),
+                committed=original,
             ),
         )
     return videos

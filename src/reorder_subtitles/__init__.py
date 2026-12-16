@@ -53,6 +53,7 @@ from textual.widgets import Button, Footer, Label, SelectionList
 from textual.widgets.selection_list import Selection
 
 from .core import (
+    SubtitleDraft,
     TrackEntry,
     VideoState,
     build_save_summary,
@@ -101,7 +102,7 @@ class SubtitleList(SelectionList[int]):
     """Subtitle editor for one video: toggle, reorder, commit, or revert."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("space", "select", "Toggle"),
+        Binding("space", "toggle_track", "Toggle"),
         Binding("ctrl+up", "move_up", "Move Up"),
         Binding("ctrl+down", "move_down", "Move Down"),
         Binding("enter", "commit", "Confirm"),
@@ -111,7 +112,7 @@ class SubtitleList(SelectionList[int]):
     class Committed(Message):
         """Posted with the final ordered entries when Enter is pressed."""
 
-        def __init__(self, entries: list[TrackEntry]) -> None:
+        def __init__(self, entries: tuple[TrackEntry, ...]) -> None:
             """Store the committed entries."""
             super().__init__()
             self.entries = entries
@@ -119,32 +120,25 @@ class SubtitleList(SelectionList[int]):
     class Cancelled(Message):
         """Posted when Escape reverts the edit."""
 
-    def __init__(self, entries: list[TrackEntry], video_label: str) -> None:
-        """Build the list from the committed entries of a video."""
-        self.entries = list(entries)
+    def __init__(self, draft: SubtitleDraft, video_label: str) -> None:
+        """Build the list from the draft of a video."""
+        self.draft = draft
         self.video_label = video_label
         super().__init__(
             *[
                 Selection(entry.track.label(), entry.track.index, entry.checked)
-                for entry in self.entries
+                for entry in self.draft.entries
             ],
             id="subtitle-list",
         )
 
-    def _sync(self) -> None:
-        """Copy checked state from the widget back into self.entries."""
-        selected = set(self.selected)
-        self.entries = [
-            TrackEntry(entry.track, entry.track.index in selected) for entry in self.entries
-        ]
-
     def _rebuild(self, highlight: int) -> None:
-        """Rebuild options from self.entries and restore the highlight."""
+        """Rebuild options from the draft and restore the highlight."""
         self.clear_options()
         self.add_options(
             [
                 Selection(entry.track.label(), entry.track.index, entry.checked)
-                for entry in self.entries
+                for entry in self.draft.entries
             ],
         )
         self.highlighted = highlight
@@ -155,14 +149,18 @@ class SubtitleList(SelectionList[int]):
         if index is None:
             return
         target = index + delta
-        if not 0 <= target < len(self.entries):
+        if not 0 <= target < len(self.draft.entries):
             return
-        self._sync()
-        self.entries[index], self.entries[target] = (
-            self.entries[target],
-            self.entries[index],
-        )
+        self.draft = self.draft.move(index, delta)
         self._rebuild(target)
+
+    def action_toggle_track(self) -> None:
+        """Toggle the highlighted track."""
+        index = self.highlighted
+        if index is None:
+            return
+        self.draft = self.draft.toggle(index)
+        self._rebuild(index)
 
     def action_move_up(self) -> None:
         """Move the highlighted track up one position."""
@@ -173,9 +171,8 @@ class SubtitleList(SelectionList[int]):
         self._move(1)
 
     def action_commit(self) -> None:
-        """Sync state and tell the app to remember it."""
-        self._sync()
-        self.post_message(self.Committed(list(self.entries)))
+        """Tell the app to remember the current draft."""
+        self.post_message(self.Committed(self.draft.entries))
 
     def action_cancel(self) -> None:
         """Tell the app to discard this edit."""
@@ -330,7 +327,7 @@ class ReorderSubtitlesApp(App[str | None]):
             "(Space toggle · Ctrl+↑/↓ reorder · Enter confirm · Esc revert)",
         )
         panel = self.query_one("#subtitle-panel", Container)
-        subtitle_list = SubtitleList(list(video.committed), video.label)
+        subtitle_list = SubtitleList(SubtitleDraft(video.committed), video.label)
         panel.mount(subtitle_list)
         subtitle_list.highlighted = 0
         subtitle_list.focus()
@@ -340,8 +337,13 @@ class ReorderSubtitlesApp(App[str | None]):
         if self._editing is None:
             return
         video = self._editing
-        video.committed = event.entries
-        self._refresh_video_prompt(video)
+        updated = video.with_committed(event.entries)
+        self._by_path[str(updated.path)] = updated
+        for index, existing in enumerate(self.videos):
+            if existing.path == updated.path:
+                self.videos[index] = updated
+                break
+        self._refresh_video_prompt(updated)
         self._close_subtitle_list()
         self._video_list().focus()
 
