@@ -20,10 +20,24 @@ reorder-subtitles = "reorder_subtitles:main"
 
 [dependency-groups]
 dev = [
+    "coverage>=7.18.0",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 90
+
+[tool.coverage.run]
+branch = true
+source = ["src/"]
+
+[tool.pytest]
+addopts = ["--cov", "--cov-report=term"]
 
 [tool.ruff]
 line-length = 100
