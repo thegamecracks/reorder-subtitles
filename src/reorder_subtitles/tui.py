@@ -18,6 +18,7 @@ from ._core import (
     SubtitleDraft,
     TrackEntry,
     VideoCollection,
+    track_label,
     video_prompt,
 )
 
@@ -109,7 +110,7 @@ class SubtitleList(SelectionList[int]):
         self.video_label = video_label
         super().__init__(
             *[
-                Selection(entry.track.label(), entry.track.index, entry.checked)
+                Selection(track_label(entry.track), entry.track.index, entry.checked)
                 for entry in self.draft.entries
             ],
             id="subtitle-list",
@@ -125,7 +126,7 @@ class SubtitleList(SelectionList[int]):
         self.clear_options()
         self.add_options(
             [
-                Selection(entry.track.label(), entry.track.index, entry.checked)
+                Selection(track_label(entry.track), entry.track.index, entry.checked)
                 for entry in self.draft.entries
             ],
         )

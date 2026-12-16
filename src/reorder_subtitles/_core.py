@@ -8,54 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ._errors import InvalidDirectoryError, TrackMismatchError, TrackPositionError
-from ._ffprobe import CommandResult, probe_streams, run_command
+from ._ffprobe import CommandResult, Track, probe_subtitles, run_command
 
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
 OUTPUT_DIR = Path("reorder_subtitles_output")
-
-
-@dataclass(frozen=True)
-class Track:
-    """A subtitle stream discovered by ffprobe."""
-
-    index: int
-    codec_name: str | None
-    language_code: str | None
-    title_text: str | None
-
-    @property
-    def codec(self) -> str:
-        """Return the display codec, falling back to a placeholder.
-
-        :returns: The codec name or ``?`` when unknown.
-        """
-        return self.codec_name or "?"
-
-    @property
-    def language(self) -> str:
-        """Return the display language, falling back to undetermined.
-
-        :returns: The language code or ``und`` when unknown.
-        """
-        return self.language_code or "und"
-
-    @property
-    def title(self) -> str:
-        """Return the display title, falling back to an empty string.
-
-        :returns: The title or an empty string when unknown.
-        """
-        return self.title_text or ""
-
-    def label(self) -> str:
-        """Return the display label used in lists and the save summary.
-
-        :returns: The formatted track label.
-        """
-        label = f"[{self.index}] {self.codec} {self.language}"
-        if self.title:
-            label += f" — {self.title}"
-        return label
 
 
 @dataclass(frozen=True)
@@ -165,34 +121,6 @@ def find_videos(directory: Path) -> list[Path]:
     )
 
 
-def probe_subtitles(
-    path: Path,
-    runner: Callable[[Sequence[str]], CommandResult] = run_command,
-) -> list[Track]:
-    """Ask ffprobe for the subtitle tracks of *path* in stream order.
-
-    :param path: The video file to probe.
-    :param runner: The callable used to execute the ffprobe command.
-    :returns: The discovered subtitle tracks in stream order.
-    :raises ExecutableNotFoundError: If ffprobe is not found on PATH.
-    :raises FFprobeError: If ffprobe exits with an error.
-    :raises FFprobeInvalidDataError: If ffprobe returns invalid data.
-    """
-    payload = probe_streams(path, runner=runner)
-    tracks: list[Track] = []
-    for stream in payload.streams:
-        tags = stream.tags or {}
-        tracks.append(
-            Track(
-                index=stream.index,
-                codec_name=stream.codec_name,
-                language_code=tags.get("language"),
-                title_text=tags.get("title"),
-            ),
-        )
-    return tracks
-
-
 class VideoCollection:
     """Ordered video states keyed by path, with committed edit state."""
 
@@ -270,12 +198,12 @@ class VideoCollection:
             dropped = [entry.track for entry in video.committed if not entry.checked]
             lines.append("  subtitles (in order):")
             if kept:
-                lines.extend(f"    {track.label()}" for track in kept)
+                lines.extend(f"    {track_label(track)}" for track in kept)
             else:
                 lines.append("    (none)")
             if dropped:
                 lines.append("  dropped:")
-                lines.extend(f"    {track.label()}" for track in dropped)
+                lines.extend(f"    {track_label(track)}" for track in dropped)
         return "\n".join(lines)
 
 
@@ -303,6 +231,21 @@ def load_videos(
             ),
         )
     return VideoCollection(videos)
+
+
+def track_label(track: Track) -> str:
+    """Return the display label used in lists and the save summary.
+
+    :param track: The track to describe.
+    :returns: The formatted track label.
+    """
+    codec = track.codec_name or "?"
+    language = track.language_code or "und"
+    title = track.title_text or ""
+    label = f"[{track.index}] {codec} {language}"
+    if title:
+        label += f" — {title}"
+    return label
 
 
 def video_prompt(video: VideoState) -> str:

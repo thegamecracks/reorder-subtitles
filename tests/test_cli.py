@@ -300,9 +300,9 @@ def test_cli_loads_sorted_videos_with_checked_tracks(
     assert [
         (
             entry.track.index,
-            entry.track.codec,
-            entry.track.language,
-            entry.track.title,
+            entry.track.codec_name,
+            entry.track.language_code,
+            entry.track.title_text,
             entry.checked,
         )
         for entry in movie.original
@@ -312,10 +312,10 @@ def test_cli_loads_sorted_videos_with_checked_tracks(
     ]
 
 
-def test_cli_defaults_missing_metadata_and_preserves_stream_order(
+def test_cli_preserves_raw_missing_metadata_and_stream_order(
     workspace: Workspace,
 ) -> None:
-    """Missing metadata falls back to placeholders without reordering streams."""
+    """Missing metadata stays raw without reordering streams."""
     workspace.video(
         "movie.mkv",
         [
@@ -330,14 +330,14 @@ def test_cli_defaults_missing_metadata_and_preserves_stream_order(
     assert [
         (
             entry.track.index,
-            entry.track.codec,
-            entry.track.language,
-            entry.track.title,
+            entry.track.codec_name,
+            entry.track.language_code,
+            entry.track.title_text,
         )
         for entry in captured[0].original
     ] == [
-        (0, "?", "und", ""),
-        (1, "ass", "und", ""),
+        (0, None, None, None),
+        (1, "ass", "", ""),
     ]
 
 

@@ -40,6 +40,16 @@ def run_command(command: Sequence[str]) -> CommandResult:
     )
 
 
+@dataclass(frozen=True)
+class Track:
+    """A subtitle stream discovered by ffprobe."""
+
+    index: int
+    codec_name: str | None
+    language_code: str | None
+    title_text: str | None
+
+
 class FFprobeStream(BaseModel):
     """One subtitle stream object from ffprobe's JSON output."""
 
@@ -58,15 +68,15 @@ class FFprobePayload(BaseModel):
     streams: list[FFprobeStream] = Field(default_factory=list)
 
 
-def probe_streams(
+def probe_subtitles(
     path: Path,
     runner: Callable[[Sequence[str]], CommandResult] = run_command,
-) -> FFprobePayload:
-    """Ask ffprobe for the subtitle streams of *path* and validate its output.
+) -> list[Track]:
+    """Ask ffprobe for the subtitle tracks of *path* in stream order.
 
     :param path: The video file to probe.
     :param runner: The callable used to execute the ffprobe command.
-    :returns: The validated ffprobe payload in stream order.
+    :returns: The discovered subtitle tracks in stream order.
     :raises ExecutableNotFoundError: If ffprobe is not found on PATH.
     :raises FFprobeError: If ffprobe exits with an error.
     :raises FFprobeInvalidDataError: If ffprobe returns invalid data.
@@ -91,6 +101,19 @@ def probe_streams(
         raise FFprobeError(path, returncode=result.returncode, stderr=result.stderr)
 
     try:
-        return FFprobePayload.model_validate_json(result.stdout or "{}")
+        payload = FFprobePayload.model_validate_json(result.stdout or "{}")
     except ValidationError as exc:
         raise FFprobeInvalidDataError(path, str(exc)) from exc
+
+    tracks: list[Track] = []
+    for stream in payload.streams:
+        tags = stream.tags or {}
+        tracks.append(
+            Track(
+                index=stream.index,
+                codec_name=stream.codec_name,
+                language_code=tags.get("language"),
+                title_text=tags.get("title"),
+            ),
+        )
+    return tracks
