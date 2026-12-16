@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
+from subprocess import DEVNULL, PIPE
+
+import anyio
+from anyio import open_process
+from anyio.abc import ByteReceiveStream, Process
 
 from ._errors import ExecutableNotFoundError, FFmpegError
 
@@ -31,28 +35,54 @@ async def extract_subtitle_text(path: Path, stream_index: int) -> str:
         "-",
     ]
     try:
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        process = await open_process(
+            command,
+            stdin=DEVNULL,
+            stdout=PIPE,
+            stderr=PIPE,
         )
     except FileNotFoundError as exc:
         raise ExecutableNotFoundError("ffmpeg") from exc
 
     try:
-        stdout, stderr = await process.communicate()
-    except asyncio.CancelledError:
-        await _terminate(process)
+        stdout, stderr, returncode = await _communicate(process)
+    except anyio.get_cancelled_exc_class():
+        with anyio.CancelScope(shield=True):
+            await _terminate(process)
         raise
+    finally:
+        with anyio.CancelScope(shield=True):
+            await process.aclose()
     text = stdout.decode("utf-8", errors="replace")
     error = stderr.decode("utf-8", errors="replace")
-    if process.returncode != 0:
-        raise FFmpegError(path, returncode=process.returncode or 1, stderr=error)
+    if returncode != 0:
+        raise FFmpegError(path, returncode=returncode or 1, stderr=error)
     return text
 
 
-async def _terminate(process: asyncio.subprocess.Process) -> None:
+async def _communicate(process: Process) -> tuple[bytes, bytes, int]:
+    """Drain both output streams and wait for *process* to exit.
+
+    :param process: The subprocess whose output to capture.
+    :returns: The standard output, standard error, and exit status.
+    """
+    stdout = bytearray()
+    stderr = bytearray()
+
+    async def drain(stream: ByteReceiveStream | None, target: bytearray) -> None:
+        if stream is None:
+            return
+        async for chunk in stream:
+            target.extend(chunk)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(drain, process.stdout, stdout)
+        tg.start_soon(drain, process.stderr, stderr)
+        returncode = await process.wait()
+    return bytes(stdout), bytes(stderr), returncode
+
+
+async def _terminate(process: Process) -> None:
     """Stop *process*, escalating from terminate to kill after a grace period.
 
     :param process: The ffmpeg subprocess to stop.
@@ -60,8 +90,8 @@ async def _terminate(process: asyncio.subprocess.Process) -> None:
     if process.returncode is not None:
         return
     process.terminate()
-    try:
-        await asyncio.wait_for(process.wait(), timeout=1.0)
-    except TimeoutError:
+    with anyio.move_on_after(1.0):
+        await process.wait()
+    if process.returncode is None:
         process.kill()
         await process.wait()

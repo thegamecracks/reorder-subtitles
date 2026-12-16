@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
 
+import anyio
 import pytest
 from textual.pilot import Pilot
 
+from reorder_subtitles import _ffmpeg
 from reorder_subtitles._core import VideoCollection
 from reorder_subtitles.cli import main
 from reorder_subtitles.tui import (
@@ -44,8 +45,21 @@ async def _empty_extractor(_path: Path, _stream_index: int) -> str:
     return ""
 
 
+class _FakeStream:
+    """Async stream yielding canned bytes for the fake process."""
+
+    def __init__(self, data: bytes) -> None:
+        """Store the bytes to yield."""
+        self._data = data
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        """Yield the canned bytes once, if any."""
+        if self._data:
+            yield self._data
+
+
 class _FakeProcess:
-    """Minimal asyncio subprocess stand-in for ffmpeg process-boundary tests."""
+    """Minimal AnyIO process stand-in for ffmpeg process-boundary tests."""
 
     def __init__(
         self,
@@ -57,23 +71,18 @@ class _FakeProcess:
         terminate_stalls: bool = False,
     ) -> None:
         """Store canned output and behavior for the fake process."""
-        self._stdout = stdout
-        self._stderr = stderr
+        self.stdout = _FakeStream(stdout)
+        self.stderr = _FakeStream(stderr)
         self._returncode = returncode
         self._block = block
         self._terminate_stalls = terminate_stalls
         self.returncode: int | None = None
         self.terminate_calls = 0
         self.kill_calls = 0
-        self._exited = asyncio.Event()
+        self._exited = anyio.Event()
 
-    async def communicate(self) -> tuple[bytes, bytes]:
-        """Return canned output, or block until cancelled."""
-        if self._block:
-            await asyncio.Event().wait()
-        self.returncode = self._returncode
-        self._exited.set()
-        return self._stdout, self._stderr
+    async def aclose(self) -> None:
+        """Close the fake process."""
 
     def terminate(self) -> None:
         """Record termination and exit unless configured to stall."""
@@ -90,6 +99,9 @@ class _FakeProcess:
 
     async def wait(self) -> int:
         """Wait until the process exits and return its code."""
+        if not self._block:
+            self.returncode = self._returncode
+            self._exited.set()
         await self._exited.wait()
         assert self.returncode is not None
         return self.returncode
@@ -99,19 +111,19 @@ def _install_fake_ffmpeg(
     monkeypatch: pytest.MonkeyPatch,
     *processes: _FakeProcess,
 ) -> list[tuple[str, ...]]:
-    """Replace asyncio subprocess creation with a sequence of fake processes."""
+    """Replace AnyIO process creation with a sequence of fake processes."""
     commands: list[tuple[str, ...]] = []
     pending = list(processes)
 
-    async def create_subprocess_exec(
-        *command: str,
+    async def open_process(
+        command: Sequence[str],
         **_: object,
     ) -> _FakeProcess:
         """Record the ffmpeg command and return the next fake process."""
-        commands.append(command)
+        commands.append(tuple(command))
         return pending.pop(0)
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_subprocess_exec)
+    monkeypatch.setattr(_ffmpeg, "open_process", open_process)
     return commands
 
 
@@ -601,14 +613,14 @@ async def test_missing_ffmpeg_shows_unavailable_message(
     """A missing ffmpeg executable becomes a clean preview error."""
     workspace.video("movie.mkv", [workspace.stream(1)])
 
-    async def create_subprocess_exec(
-        *_command: str,
+    async def open_process(
+        _command: Sequence[str],
         **_: object,
     ) -> _FakeProcess:
         """Simulate ffmpeg missing from PATH."""
         raise FileNotFoundError
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_subprocess_exec)
+    monkeypatch.setattr(_ffmpeg, "open_process", open_process)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the video and inspect the missing-executable message."""
