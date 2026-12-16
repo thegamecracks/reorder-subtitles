@@ -89,7 +89,6 @@ ignore = [
     "TC",      # type-checking
     "TD002",   # todo authors
     "TD003",   # todo links
-    "TRY003",  # long messages outside of exception class
 ]
 
 [tool.ruff.lint.isort]
