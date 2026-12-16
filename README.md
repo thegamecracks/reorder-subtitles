@@ -58,4 +58,5 @@ uv run ruff check .
 uv run ty check
 ```
 
-The implementation currently lives in `src/reorder_subtitles/__init__.py`.
+The implementation is split into `core.py` (subtitle discovery, probing, state, and formatting),
+`tui.py` (Textual widgets and app), and `cli.py` (argument parsing and entrypoint).
