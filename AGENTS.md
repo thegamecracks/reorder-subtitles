@@ -26,4 +26,5 @@ To drive the TUI, run `uv run reorder-subtitles` under herdr-core. Start the app
 Test behavior through the public CLI and TUI seams only: `main` with fake
 `ffprobe_runner`/`run_app`, and `ReorderSubtitlesApp` driven with `pilot`. Pair real temp dummy
 files with fake ffprobe responses in the `Workspace` fixture; keep tests free of external
-executables and direct `core` imports. See the `testing` skill for test design.
+executables and direct imports of internal `_`-prefixed modules. See the `testing` skill for test
+design.
