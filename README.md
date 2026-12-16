@@ -58,7 +58,7 @@ final state matches the original exit immediately without prompting.
 ## Development
 
 ```bash
-uv run ruff check .
+uv run ruff check
 uv run ty check
 ```
 
