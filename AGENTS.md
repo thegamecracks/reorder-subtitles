@@ -7,10 +7,6 @@
 - ty: https://docs.astral.sh/ty/llms.txt
 - uv: https://docs.astral.sh/uv/llms.txt
 
-For slow tests, start with `uv run pytest --durations` and profile a single test with
-`uv run pyinstrument -m pytest ...` (default renderer) or time individual pilot steps; avoid
-`--show-all` and full pstats dumps.
-
 ## Python libraries
 
 - AnyIO: https://anyio.readthedocs.io/en/stable/index.html
@@ -35,15 +31,30 @@ To drive the TUI, run `uv run reorder-subtitles` under herdr-core. Start the app
 
 ## Testing
 
+### Seams
+
 Test behavior through the public CLI and TUI seams only: `main` with fake
-`ffprobe_runner`/`run_app`, and `ReorderSubtitlesApp` driven with `pilot`. Pair real temp dummy
-files with fake ffprobe responses in the `Workspace` fixture; keep unit tests free of external
-executables. Integration tests live under `tests/integration`, run real `ffmpeg`/`ffprobe` against
-the committed samples staged by `SampleVideos`, and are selected with `-m integration`. Tests may
-import this project's internal `_`-prefixed modules for type annotations: the seam rule constrains
-the behavior exercised, not the types referenced. See the `testing` skill for test design. TUI test
-timing fixtures live in `tests/conftest.py` (`_fast_pilot_idle`, `_disable_textual_animations`,
-`_fast_process_cleanup`); check them before adding waits.
+`ffprobe_runner`/`run_app`, and `ReorderSubtitlesApp` driven with `pilot`. Tests may import this
+project's internal `_`-prefixed modules for type annotations: the seam rule constrains the behavior
+exercised, not the types referenced. See the `testing` skill for test design.
+
+### Fixtures
+
+Pair real temp dummy files with fake ffprobe responses in the `Workspace` fixture; keep unit tests
+free of external executables. TUI test timing fixtures live in `tests/conftest.py`
+(`_fast_pilot_idle`, `_disable_textual_animations`, `_fast_process_cleanup`); check them before
+adding waits.
+
+### Integration tests
+
+Integration tests live under `tests/integration`, run real `ffmpeg`/`ffprobe` against the committed
+samples staged by `SampleVideos`, and are selected with `-m integration`.
+
+### Slow tests
+
+For slow tests, start with `uv run pytest --durations` and profile a single test with
+`uv run pyinstrument -m pytest ...` (default renderer) or time individual pilot steps; avoid
+`--show-all` and full pstats dumps.
 
 ## Type annotations
 
