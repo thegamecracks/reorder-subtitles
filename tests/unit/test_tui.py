@@ -1104,6 +1104,52 @@ async def test_toggle_and_reorder_auto_commit_immediately(
     await _run(browser, scenario)
 
 
+async def test_unchecked_tracks_render_blank_with_background_matched_gutter(
+    workspace: Workspace,
+) -> None:
+    """Unchecked rows are blank and checkbox gutters match the row background."""
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Toggle the first track off and inspect both rendered rows."""
+        await pilot.press("enter", "space")
+        await pilot.pause()
+        selector = app.query_one(SubtitleTrackSelector)
+
+        unchecked = list(selector.render_line(0))
+        checked = list(selector.render_line(1))
+
+        assert unchecked[1].text == " "
+        assert checked[1].text == "X"
+        for segments in (unchecked, checked):
+            assert "▐" not in "".join(segment.text for segment in segments)
+            assert "▌" not in "".join(segment.text for segment in segments)
+            row_style = segments[4].style
+            assert row_style is not None
+            for segment in segments[:4]:
+                assert segment.style is not None
+                assert segment.style.bgcolor == row_style.bgcolor
+
+        await pilot.press("down")
+        await pilot.pause()
+        highlighted_checked = list(selector.render_line(1))
+        row_style = highlighted_checked[4].style
+        mark_style = highlighted_checked[1].style
+        assert row_style is not None
+        assert mark_style is not None
+        assert mark_style.color == row_style.color
+        assert mark_style.bgcolor == row_style.bgcolor
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
 async def test_reveal_memory_and_preview_stability_within_video(
     workspace: Workspace,
 ) -> None:

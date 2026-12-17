@@ -8,6 +8,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import ClassVar, Literal
 
+from rich.segment import Segment
+from rich.style import Style
 from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
@@ -15,12 +17,14 @@ from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import Reactive
 from textual.screen import ModalScreen
+from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import (
     Button,
     DirectoryTree,
     Footer,
     Label,
+    OptionList,
     SelectionList,
     TabbedContent,
     TabPane,
@@ -28,7 +32,9 @@ from textual.widgets import (
     Tree,
 )
 from textual.widgets._directory_tree import DirEntry
+from textual.widgets._toggle_button import ToggleButton
 from textual.widgets._tree import TreeNode
+from textual.widgets.option_list import OptionDoesNotExist
 from textual.widgets.selection_list import Selection
 from textual.worker import Worker, WorkerCancelled
 
@@ -331,6 +337,52 @@ class SubtitleTrackSelector(SelectionList[int]):
         :returns: The subtitle track at that position.
         """
         return self._state.committed[position].track
+
+    def render_line(self, y: int) -> Strip:
+        """Render a track row with an X only when the track is kept.
+
+        :param y: The line offset within the visible selector.
+        :returns: The rendered line with a background-matched checkbox gutter.
+        """
+        line = OptionList.render_line(self, y)
+        _, scroll_y = self.scroll_offset
+        selection_index = scroll_y + y
+
+        try:
+            selection = self.get_option_at_index(selection_index)
+        except OptionDoesNotExist:
+            return line
+
+        underlying_style = next(iter(line)).style or self.rich_style
+        assert underlying_style is not None
+
+        meta = Style(meta={"option": selection_index})
+        side_style = underlying_style + meta
+
+        checked = selection.value in self.selected
+        if checked:
+            component_style = "selection-list--button-selected"
+            if self.highlighted == selection_index:
+                component_style += "-highlighted"
+                foreground = underlying_style.color
+            else:
+                foreground = self.get_component_rich_style(component_style).color
+
+            inner_style = Style.from_color(foreground, underlying_style.bgcolor) + meta
+            inner = ToggleButton.BUTTON_INNER
+        else:
+            inner_style = side_style
+            inner = " "
+
+        return Strip(
+            [
+                Segment(" ", style=side_style),
+                Segment(inner, style=inner_style),
+                Segment(" ", style=side_style),
+                Segment(" ", style=side_style),
+                *line,
+            ],
+        )
 
     def watch_highlighted(self, highlighted: int | None) -> None:
         """Post TrackHighlighted when the highlighted option changes.
