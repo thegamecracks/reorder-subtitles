@@ -390,7 +390,7 @@ class ReorderSubtitlesApp(App[str | None]):
 
     #video-tree {
         height: 1fr;
-        border: solid $accent;
+        border: round $accent;
     }
 
     #subtitle-title {
@@ -405,14 +405,14 @@ class ReorderSubtitlesApp(App[str | None]):
     #subtitle-list {
         width: 1fr;
         height: 1fr;
-        border: solid $accent;
+        border: round $accent;
     }
 
     #subtitle-preview {
         width: 2fr;
         height: 1fr;
         margin-left: 1;
-        border: solid $accent;
+        border: round $accent;
     }
 
     ConfirmScreen {
@@ -423,7 +423,7 @@ class ReorderSubtitlesApp(App[str | None]):
         width: auto;
         height: auto;
         padding: 1 2;
-        border: thick $accent;
+        border: round $accent;
         background: $surface;
     }
 
