@@ -162,6 +162,15 @@ class SubtitlePreviewLoader:
         finally:
             self.cancel()
 
+    def cached(self, path: Path, track: Track) -> SubtitleTextOutcome | None:
+        """Return a cached preview outcome without scheduling extraction.
+
+        :param path: The video file containing the track.
+        :param track: The subtitle track to look up.
+        :returns: The cached outcome, or ``None`` if extraction would be needed.
+        """
+        return self._cache.get(path, track)
+
     def request(
         self,
         path: Path,

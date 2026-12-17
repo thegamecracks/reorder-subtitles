@@ -87,7 +87,7 @@ class InvalidDirectoryError(AppError):
 
 
 class TrackPositionError(AppError):
-    """A track position is outside the bounds of a draft."""
+    """A track position is outside the bounds of a video's committed tracks."""
 
     def __init__(self) -> None:
         """Build the error with its fixed message."""

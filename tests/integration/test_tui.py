@@ -8,6 +8,7 @@ from pathlib import Path
 import anyio
 import pytest
 from textual.pilot import Pilot
+from textual.widgets import Label
 
 from reorder_subtitles._browser import VideoBrowser
 from reorder_subtitles._ffprobe import probe_subtitles
@@ -15,8 +16,8 @@ from reorder_subtitles.tui import (
     ReorderSubtitlesApp,
     SaveChangesScreen,
     SavedScreen,
-    SubtitleList,
     SubtitlePreview,
+    SubtitleTrackSelector,
     VideoTree,
 )
 from tests.integration.conftest import SampleVideos
@@ -72,7 +73,7 @@ async def _wait_for_tree_ready(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
 
 async def _subtitle_prompts(app: ReorderSubtitlesApp) -> list[str]:
     """Return the visible subtitle-list prompts."""
-    subtitle_list = app.query_one(SubtitleList)
+    subtitle_list = app.query_one(SubtitleTrackSelector)
     return [str(option.prompt) for option in subtitle_list.options]
 
 
@@ -112,7 +113,8 @@ async def test_tui_probes_real_sample_tracks(
     browser = await _load_browser(staged)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Open the video and inspect its subtitle labels."""
+        """Inspect the revealed selector's subtitle labels."""
+        assert not app.query_one(SubtitleTrackSelector).has_focus
         await pilot.press("enter")
         await pilot.pause()
         assert tuple(await _subtitle_prompts(app)) == expected_labels
@@ -122,36 +124,24 @@ async def test_tui_probes_real_sample_tracks(
 
 async def test_probe_failure_for_corrupt_video_is_nonfatal(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A corrupt video fails per-row instead of blocking the app."""
+    """A corrupt video fails per-row with an inline status instead of blocking."""
     corrupt = tmp_path / "corrupt.mkv"
     corrupt.write_bytes(b"this is not a video\n")
     browser = await _load_browser(tmp_path)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Enter on the failed row and capture the notification."""
-        notifications: list[tuple[str, str]] = []
+        """Check the inline failure status and that Enter does nothing."""
+        status = app.query_one("#selector-status", Label)
+        message = str(status.render())
+        assert message.startswith(
+            f"Probe failed: ffprobe failed for {corrupt}: ",
+        )
 
-        def record(
-            message: str,
-            *,
-            severity: str = "information",
-            **_: object,
-        ) -> None:
-            """Record notification calls."""
-            notifications.append((message, severity))
-
-        monkeypatch.setattr(app, "notify", record)
         await pilot.press("enter")
 
-        assert len(notifications) == 1
-        message, severity = notifications[0]
-        assert severity == "error"
-        assert message.startswith(
-            f"corrupt.mkv could not be probed: ffprobe failed for {corrupt}: ",
-        )
-        assert len(app.query(SubtitleList)) == 0
+        assert len(app.query(SubtitleTrackSelector)) == 0
+        assert app.query_one("#video-tree", VideoTree).has_focus
 
     await _run(browser, scenario)
 
@@ -273,7 +263,7 @@ async def test_edit_reorder_commit_and_save_summary(
     browser = await _load_browser(staged)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Preview, drop the first track, move the second up, commit, and save."""
+        """Preview, drop the first track, move the second up, and save."""
         await pilot.press("enter")
         await pilot.pause()
         await _wait_for_preview(app, pilot, SRT_HELLO)
@@ -281,7 +271,6 @@ async def test_edit_reorder_commit_and_save_summary(
         await pilot.press("space")
         await pilot.press("down")
         await pilot.press("ctrl+up")
-        await pilot.press("enter")
         await pilot.pause()
         await pilot.press("]", "enter")
 

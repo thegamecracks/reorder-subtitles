@@ -9,7 +9,7 @@ from pathlib import Path
 
 import anyio
 
-from ._errors import AppError, TrackMismatchError
+from ._errors import AppError, TrackMismatchError, TrackPositionError
 from ._ffprobe import Track
 
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
@@ -193,21 +193,59 @@ class VideoBrowser:
             self._outcomes[resolved] = outcome
             return outcome
 
-    def commit(self, path: Path, entries: Sequence[TrackEntry]) -> VideoState:
-        """Commit *entries* for the video at *path* and return its updated state.
+    def _video_state(self, path: Path) -> tuple[Path, VideoState]:
+        """Return the resolved path and probed state for *path*.
 
-        :param path: The video path to commit.
-        :param entries: The ordered track entries to commit.
-        :returns: The updated video state.
+        :param path: The video path to look up.
+        :returns: The resolved path and its video state.
         :raises KeyError: If *path* has no probed video state.
-        :raises TrackMismatchError:
-            If *entries* does not contain exactly the same tracks as the original state.
         """
         resolved = path.resolve()
         outcome = self._outcomes.get(resolved)
         if not isinstance(outcome, VideoState):
             raise KeyError(resolved)
-        updated = outcome.with_committed(entries)
+        return resolved, outcome
+
+    def toggle_track(self, path: Path, position: int) -> VideoState:
+        """Toggle the track at *position* and commit the new state.
+
+        :param path: The video path to edit.
+        :param position: The index of the track to toggle.
+        :returns: The updated video state.
+        :raises KeyError: If *path* has no probed video state.
+        :raises TrackPositionError: If *position* is out of range.
+        """
+        resolved, state = self._video_state(path)
+        entries = list(state.committed)
+        if not 0 <= position < len(entries):
+            raise TrackPositionError
+        entry = entries[position]
+        entries[position] = TrackEntry(entry.track, not entry.checked)
+        updated = state.with_committed(entries)
+        self._outcomes[resolved] = updated
+        return updated
+
+    def move_track(self, path: Path, position: int, delta: int) -> VideoState:
+        """Move the track at *position* by *delta* and commit the new state.
+
+        :param path: The video path to edit.
+        :param position: The index of the track to move.
+        :param delta: The number of positions to move the track.
+        :returns:
+            The updated video state, or the unchanged state when the move is
+            clamped at an end of the list.
+        :raises KeyError: If *path* has no probed video state.
+        :raises TrackPositionError: If *position* is out of range.
+        """
+        resolved, state = self._video_state(path)
+        entries = list(state.committed)
+        if not 0 <= position < len(entries):
+            raise TrackPositionError
+        target = position + delta
+        if not 0 <= target < len(entries):
+            return state
+        entries[position], entries[target] = entries[target], entries[position]
+        updated = state.with_committed(entries)
         self._outcomes[resolved] = updated
         return updated
 

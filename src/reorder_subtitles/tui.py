@@ -25,6 +25,7 @@ from textual.widgets import (
     TabbedContent,
     TabPane,
     TextArea,
+    Tree,
 )
 from textual.widgets._directory_tree import DirEntry
 from textual.widgets._tree import TreeNode
@@ -36,11 +37,11 @@ from ._browser import (
     ProbeFailure,
     ProbeOutcome,
     VideoBrowser,
+    VideoState,
     format_changes,
     track_label,
     video_row_prompt,
 )
-from ._editor import SubtitleDraft
 from ._ffmpeg import extract_subtitle_text
 from ._ffprobe import Track
 from ._preview import (
@@ -147,12 +148,8 @@ class VideoTree(DirectoryTree):
             node.set_label(video_row_prompt(path, outcome))
 
 
-class SubtitleListCommitted(Message):
-    """Posted when Enter confirms the current draft."""
-
-
-class SubtitleListCancelled(Message):
-    """Posted when Escape reverts the edit."""
+class TrackSelectorLeft(Message):
+    """Posted when Escape leaves the subtitle track selector."""
 
 
 class TrackToggled(Message):
@@ -221,6 +218,17 @@ class SubtitlePreview(TextArea):
         self.border_title = "Subtitle preview"
         self.load_text("")
 
+    def show_placeholder(self, label: str | None = None) -> None:
+        """Show that pressing Enter will load the preview.
+
+        :param label: The display label of the highlighted track, if any.
+        """
+        if label is None:
+            self.border_title = "Subtitle preview"
+        else:
+            self.border_title = label
+        self.load_text("Press Enter to load preview")
+
     def show_loading(self, label: str) -> None:
         """Show that *label*'s subtitle text is being loaded.
 
@@ -283,31 +291,46 @@ class ChangesView(TextArea):
         self.post_message(SaveRequested())
 
 
-class SubtitleList(SelectionList[int]):
-    """Subtitle editor for one video: toggle, reorder, commit, or revert."""
+class SubtitleTrackSelector(SelectionList[int]):
+    """Select, toggle, and reorder the subtitle tracks of one video."""
 
-    # Override Enter so it commits instead of SelectionList's inherited toggle.
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("space", "toggle_track", "Toggle"),
         Binding("ctrl+up", "move_up", "Move Up"),
         Binding("ctrl+down", "move_down", "Move Down"),
-        Binding("enter", "commit", "Confirm"),
-        Binding("escape", "cancel", "Revert"),
+        Binding("escape", "leave", "Back"),
+        Binding("enter", "noop", show=False),
     ]
 
-    def __init__(self, draft: SubtitleDraft) -> None:
-        """Build the list from the draft of a video.
+    def __init__(self, state: VideoState) -> None:
+        """Build the selector from a video's committed state.
 
-        :param draft: The subtitle draft to display.
+        :param state: The video state to display.
         """
-        self._draft = draft
+        self._state = state
         super().__init__(
             *[
                 Selection(track_label(entry.track), entry.track.index, entry.checked)
-                for entry in self._draft.entries
+                for entry in self._state.committed
             ],
-            id="subtitle-list",
+            id="subtitle-track-selector",
         )
+        # OptionList highlights the first option in its constructor; the
+        # selector starts without a highlight until a video or focus selects one.
+        self.highlighted = None
+
+    @property
+    def path(self) -> Path:
+        """Return the video path whose tracks this selector displays."""
+        return self._state.path
+
+    def track_at(self, position: int) -> Track:
+        """Return the subtitle track at *position*.
+
+        :param position: The list position of the track.
+        :returns: The subtitle track at that position.
+        """
+        return self._state.committed[position].track
 
     def watch_highlighted(self, highlighted: int | None) -> None:
         """Post TrackHighlighted when the highlighted option changes.
@@ -315,35 +338,51 @@ class SubtitleList(SelectionList[int]):
         :param highlighted: The newly highlighted option index, if any.
         """
         super().watch_highlighted(highlighted)
-        if highlighted is None or not 0 <= highlighted < len(self._draft.entries):
+        if highlighted is None or not 0 <= highlighted < len(self._state.committed):
             return
         self.post_message(
-            TrackHighlighted(self._draft.entries[highlighted].track),
+            TrackHighlighted(self._state.committed[highlighted].track),
         )
 
     def on_mouse_move(self, event: events.MouseMove) -> None:
-        """Highlight the subtitle track under the pointer.
+        """Highlight the subtitle track under the pointer when focused.
 
         :param event: The mouse move event.
         """
+        if not self.has_focus:
+            return
         hovered = event.style.meta.get("option")
         if isinstance(hovered, int) and 0 <= hovered < len(self.options):
             self.highlighted = hovered
 
-    def show_draft(self, draft: SubtitleDraft, highlighted: int) -> None:
-        """Render *draft* and highlight *highlighted*.
+    async def _on_click(self, event: events.Click) -> None:
+        """Focus the selector and toggle the clicked track.
 
-        :param draft: The subtitle draft to display.
-        :param highlighted: The option index to highlight after rebuilding.
+        :param event: The mouse click event.
+        """
+        event.stop()
+        clicked = event.style.meta.get("option")
+        if not isinstance(clicked, int) or not 0 <= clicked < len(self.options):
+            self.focus()
+            return
+        self.highlighted = clicked
+        self.focus()
+        self.post_message(TrackToggled(clicked))
+
+    def show_state(self, state: VideoState, highlighted: int | None) -> None:
+        """Render *state* and highlight *highlighted*.
+
+        :param state: The committed video state to display.
+        :param highlighted: The option index to highlight after rebuilding, if any.
         """
         # clear_options()/add_options() loses widget state; Selection's
         # initial_state restores checked state, so restore only the highlight.
-        self._draft = draft
+        self._state = state
         self.clear_options()
         self.add_options(
             [
                 Selection(track_label(entry.track), entry.track.index, entry.checked)
-                for entry in self._draft.entries
+                for entry in self._state.committed
             ],
         )
         self.highlighted = highlighted
@@ -373,13 +412,12 @@ class SubtitleList(SelectionList[int]):
         """Move the highlighted track down one position."""
         self._move(1)
 
-    def action_commit(self) -> None:
-        """Tell the app to commit the current draft."""
-        self.post_message(SubtitleListCommitted())
+    def action_leave(self) -> None:
+        """Tell the app to leave the selector."""
+        self.post_message(TrackSelectorLeft())
 
-    def action_cancel(self) -> None:
-        """Tell the app to discard this edit."""
-        self.post_message(SubtitleListCancelled())
+    def action_noop(self) -> None:
+        """Ignore Enter inside the selector."""
 
 
 class ConfirmScreen(ModalScreen[Literal["discard", "cancel"]]):
@@ -533,6 +571,12 @@ class ReorderSubtitlesApp(App[str | None]):
         border: round $accent;
     }
 
+    #selector-status {
+        height: auto;
+        padding: 1 1;
+        color: $text-muted;
+    }
+
     #changes-view {
         height: 1fr;
         border: round $accent;
@@ -604,7 +648,9 @@ class ReorderSubtitlesApp(App[str | None]):
             extractor,
             debounce=preview_debounce,
         )
-        self._draft: SubtitleDraft | None = None
+        self._highlighted_path: Path | None = None
+        self._track_memory: dict[Path, int] = {}
+        self._current_preview_key: tuple[Path, int] | None = None
         self._browse_focus: Widget | None = None
         self._preview_worker: Worker[None] | None = None
         self._probe_worker: Worker[None] | None = None
@@ -616,7 +662,7 @@ class ReorderSubtitlesApp(App[str | None]):
             with TabPane("Browse", id="browse-tab"), Horizontal(id="main-content"):
                 with Vertical(id="left-panel"):
                     yield Label(
-                        "Select a video and press Enter to edit its subtitle tracks.",
+                        "Highlight a video to inspect its subtitle tracks.",
                         id="video-title",
                     )
                     yield VideoTree(self.browser, widget_id="video-tree")
@@ -719,93 +765,329 @@ class ReorderSubtitlesApp(App[str | None]):
             finally:
                 self._probe_queue.task_done()
 
-    def _subtitle_list(self) -> SubtitleList:
-        """Return the subtitle list."""
-        return self.query_one(SubtitleList)
+    def _selector(self) -> SubtitleTrackSelector | None:
+        """Return the mounted subtitle track selector, if any."""
+        return next(iter(self.query(SubtitleTrackSelector)), None)
 
-    async def _close_editor(self) -> None:
-        """Remove the subtitle editor and clear the editing state."""
+    async def _clear_selector_content(self) -> None:
+        """Remove the selector or status widget from the subtitle area."""
+        await self.query_one("#subtitle-content", Vertical).remove_children()
+
+    async def _hide_selector(self) -> None:
+        """Hide the subtitle area and clear the highlighted video."""
+        self._highlighted_path = None
+        self._current_preview_key = None
         self._preview_loader.cancel()
-        if subtitle_list := list(self.query(SubtitleList)):
-            await subtitle_list[0].remove()
+        await self._clear_selector_content()
         self.query_one("#subtitle-content", Vertical).display = False
         self.query_one(SubtitlePreview).clear_preview()
         self.query_one("#subtitle-title", Label).update("")
-        self._draft = None
+
+    async def _show_status(self, path: Path, text: str) -> None:
+        """Show an inline status for a highlighted video without tracks.
+
+        :param path: The highlighted video path.
+        :param text: The status message to display.
+        """
+        self._highlighted_path = path
+        self._current_preview_key = None
+        self._preview_loader.cancel()
+        await self._clear_selector_content()
+        if self._highlighted_path != path:
+            return
+        content = self.query_one("#subtitle-content", Vertical)
+        content.display = True
+        self.query_one("#subtitle-title", Label).update(f"Subtitles — {path.name}")
+        self.query_one(SubtitlePreview).clear_preview()
+        await content.mount(Label(text, id="selector-status", markup=False))
+
+    async def _show_video_outcome(
+        self,
+        path: Path,
+        outcome: ProbeOutcome,
+    ) -> None:
+        """Reveal the selector or inline status for *outcome*.
+
+        :param path: The highlighted video path.
+        :param outcome: Its probe outcome.
+        """
+        if self._highlighted_path != path:
+            return
+        if isinstance(outcome, ProbeFailure):
+            await self._show_status(path, f"Probe failed: {outcome.message}")
+        elif not outcome.original:
+            await self._show_status(path, "No subtitle tracks")
+        elif (selector := self._selector()) is not None and selector.path == path:
+            return
+        else:
+            self._highlighted_path = path
+            self._current_preview_key = None
+            self._preview_loader.cancel()
+            await self._clear_selector_content()
+            if self._highlighted_path != path:
+                return
+            content = self.query_one("#subtitle-content", Vertical)
+            content.display = True
+            self.query_one("#subtitle-title", Label).update(
+                f"Subtitles — {outcome.label}  (Space toggle · Ctrl+↑/↓ reorder · Esc back)",
+            )
+            selector = SubtitleTrackSelector(outcome)
+            await content.mount(selector)
+            if self._highlighted_path != path:
+                return
+            highlighted = self._remembered_position(path, outcome)
+            if highlighted is None:
+                self.query_one(SubtitlePreview).show_placeholder()
+            else:
+                selector.highlighted = highlighted
+                self._show_preview_for_selector(selector, extract=False)
+
+    def _remembered_position(self, path: Path, state: VideoState) -> int | None:
+        """Resolve *path*'s remembered track identity to its current position.
+
+        :param path: The highlighted video path.
+        :param state: Its committed video state.
+        :returns: The track's list position, or ``None`` if there is no memory.
+        """
+        index = self._track_memory.get(path)
+        if index is None:
+            return None
+        for position, entry in enumerate(state.committed):
+            if entry.track.index == index:
+                return position
+        return None
+
+    def _remember_highlight(self, selector: SubtitleTrackSelector) -> None:
+        """Remember *selector*'s highlighted track for the current video.
+
+        :param selector: The focused subtitle track selector.
+        """
+        if self._highlighted_path is None:
+            return
+        position = selector.highlighted
+        if position is None or not 0 <= position < len(selector.options):
+            return
+        self._track_memory[self._highlighted_path] = selector.track_at(position).index
+
+    async def _reveal_video(self, path: Path) -> None:
+        """Reveal the selector or probing status for a highlighted video.
+
+        :param path: The highlighted video path.
+        """
+        self._highlighted_path = path
+        self._current_preview_key = None
+        self._preview_loader.cancel()
+        outcome = self.browser.outcome(path)
+        if outcome is None:
+            await self._show_status(path, "Probing subtitle tracks…")
+            self.run_worker(
+                self._probe_highlighted(path),
+                group="highlight-probe",
+                exit_on_error=False,
+            )
+            return
+        await self._show_video_outcome(path, outcome)
+
+    async def _probe_highlighted(self, path: Path) -> None:
+        """Probe a highlighted video immediately and update its display.
+
+        :param path: The highlighted video path.
+        """
+        outcome = await self.browser.probe_video(path)
+        self._video_tree().update_video(path, outcome)
+        if self._highlighted_path == path:
+            await self._show_video_outcome(path, outcome)
+
+    async def on_tree_node_highlighted(
+        self,
+        event: Tree.NodeHighlighted[DirEntry],
+    ) -> None:
+        """Reveal the selector for a highlighted video or hide it otherwise.
+
+        :param event: The tree node highlighted event.
+        """
+        node = event.node
+        if node.data is None or node.allow_expand:
+            if (
+                self._highlighted_path is not None
+                or self._selector() is not None
+                or self.query("#selector-status")
+            ):
+                await self._hide_selector()
+            return
+        path = node.data.path
+        if path == self._highlighted_path and (
+            self._selector() is not None or self.query("#selector-status")
+        ):
+            return
+        await self._reveal_video(path)
 
     async def on_directory_tree_file_selected(
         self,
         event: DirectoryTree.FileSelected,
     ) -> None:
-        """Probe the chosen video if needed and open its subtitle editor.
+        """Focus the selector when a ready video is chosen.
 
         :param event: The file-selected message containing the video path.
         """
-        outcome = await self.browser.probe_video(event.path)
-        self._video_tree().update_video(event.path, outcome)
-        if isinstance(outcome, ProbeFailure):
-            self.notify(
-                f"{event.path.name} could not be probed: {outcome.message}",
-                severity="error",
-            )
+        if self._highlighted_path != event.path:
+            await self._reveal_video(event.path)
+        outcome = self.browser.outcome(event.path)
+        if not isinstance(outcome, VideoState) or not outcome.committed:
             return
-        if not outcome.committed:
-            self.notify(f"{outcome.label} has no subtitle tracks", severity="warning")
-            return
-        await self._close_editor()
-        draft = SubtitleDraft(outcome.path, outcome.committed)
-        self._draft = draft
-        self.query_one("#subtitle-title", Label).update(
-            f"Subtitles — {outcome.label}  "
-            "(Space toggle · Ctrl+↑/↓ reorder · Enter confirm · Esc revert)",
-        )
-        content = self.query_one("#subtitle-content", Vertical)
-        content.display = True
-        subtitle_list = SubtitleList(draft)
-        content.mount(subtitle_list)
-        subtitle_list.highlighted = 0
-        subtitle_list.focus()
+        selector = self._selector()
+        if selector is not None:
+            selector.focus()
 
-    def on_track_highlighted(self, event: TrackHighlighted) -> None:
-        """Load and display the highlighted track's subtitle text.
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        """Load the highlighted track's preview when the selector gains focus.
 
-        :param event: The track highlighted event.
+        :param event: The descendant focus event.
         """
-        if self._draft is None:
+        widget = event.widget
+        if not isinstance(widget, SubtitleTrackSelector) or widget is not self._selector():
+            return
+        if self._highlighted_path is None:
+            return
+        if widget.highlighted is None:
+            widget.highlighted = 0
+        self._remember_highlight(widget)
+        self._show_preview_for_selector(widget, extract=True)
+
+    def on_descendant_blur(self, event: events.DescendantBlur) -> None:
+        """Cancel extraction and show only the cached preview on blur.
+
+        :param event: The descendant blur event.
+        """
+        widget = event.widget
+        if not isinstance(widget, SubtitleTrackSelector) or widget is not self._selector():
+            return
+        self._preview_loader.cancel()
+        self._current_preview_key = None
+        if self._highlighted_path is None:
+            return
+        if widget.highlighted is None:
+            self.query_one(SubtitlePreview).show_placeholder()
+        else:
+            self._show_preview_for_selector(widget, extract=False)
+
+    def _show_preview_for_selector(
+        self,
+        selector: SubtitleTrackSelector,
+        *,
+        extract: bool,
+    ) -> None:
+        """Show or load the preview for *selector*'s highlighted track.
+
+        :param selector: The subtitle track selector to preview.
+        :param extract: Whether uncached text may be extracted.
+        """
+        path = self._highlighted_path
+        if path is None:
             return
         preview = self.query_one(SubtitlePreview)
-        label = track_label(event.track)
+        position = selector.highlighted
+        if position is None:
+            self._current_preview_key = None
+            preview.show_placeholder()
+            return
+        track = selector.track_at(position)
+        key = (path, track.index)
+        self._current_preview_key = key
+        label = track_label(track)
 
         def show_outcome(outcome: SubtitleTextOutcome) -> None:
             self._show_outcome(preview, label, outcome)
 
-        outcome = self._preview_loader.request(self._draft.path, event.track, show_outcome)
+        if not extract:
+            outcome = self._preview_loader.cached(path, track)
+            if outcome is not None:
+                self._show_outcome(preview, label, outcome)
+            else:
+                preview.show_placeholder(label)
+            return
+        outcome = self._preview_loader.request(path, track, show_outcome)
         if outcome is not None:
             self._show_outcome(preview, label, outcome)
+        else:
+            preview.show_loading(label)
+
+    def on_track_highlighted(self, event: TrackHighlighted) -> None:
+        """Remember the track and update its preview or cached placeholder.
+
+        :param event: The track highlighted event.
+        """
+        path = self._highlighted_path
+        selector = self._selector()
+        if path is None or selector is None:
             return
-        preview.show_loading(label)
+        key = (path, event.track.index)
+        if selector.has_focus:
+            self._track_memory[path] = event.track.index
+            if self._current_preview_key == key:
+                return
+            self._show_preview_for_selector(selector, extract=True)
+            return
+        if self._current_preview_key == key:
+            return
+        self._show_preview_for_selector(selector, extract=False)
 
     def on_track_toggled(self, event: TrackToggled) -> None:
-        """Toggle the requested track in the current draft.
+        """Toggle and immediately commit the requested track.
 
         :param event: The track toggled event.
         """
-        if self._draft is None:
+        path = self._highlighted_path
+        selector = self._selector()
+        if path is None or selector is None:
             return
-        self._draft = self._draft.toggle(event.position)
-        self._subtitle_list().show_draft(self._draft, event.position)
+        outcome = self.browser.outcome(path)
+        if not isinstance(outcome, VideoState):
+            return
+        updated = self.browser.toggle_track(path, event.position)
+        self._track_memory[path] = updated.committed[event.position].track.index
+        selector.show_state(updated, event.position)
+        self._after_edit(updated)
 
     def on_track_moved(self, event: TrackMoved) -> None:
-        """Move the requested track in the current draft.
+        """Move and immediately commit the requested track.
 
         :param event: The track moved event.
         """
-        if self._draft is None:
+        path = self._highlighted_path
+        selector = self._selector()
+        if path is None or selector is None:
             return
-        entry = self._draft.entries[event.position]
-        self._draft = self._draft.move(event.position, event.delta)
-        highlighted = self._draft.entries.index(entry)
-        self._subtitle_list().show_draft(self._draft, highlighted)
+        outcome = self.browser.outcome(path)
+        if not isinstance(outcome, VideoState):
+            return
+        track = outcome.committed[event.position].track
+        updated = self.browser.move_track(path, event.position, event.delta)
+        if updated is outcome:
+            return
+        highlighted = next(
+            position
+            for position, entry in enumerate(updated.committed)
+            if entry.track.index == track.index
+        )
+        self._track_memory[path] = track.index
+        selector.show_state(updated, highlighted)
+        self._after_edit(updated)
+
+    def _after_edit(self, updated: VideoState) -> None:
+        """Refresh the tree marker and Changes tab after an auto-commit.
+
+        :param updated: The updated video state.
+        """
+        self._video_tree().update_video(updated.path, updated)
+        self._refresh_changes()
+
+    def on_track_selector_left(self, _event: TrackSelectorLeft) -> None:
+        """Return focus to the video tree when leaving the selector.
+
+        :param _event: The selector-left message.
+        """
+        self._video_tree().focus()
 
     @staticmethod
     def _show_outcome(
@@ -823,28 +1105,6 @@ class ReorderSubtitlesApp(App[str | None]):
             preview.show_text(label, outcome.text)
         else:
             preview.show_unavailable(label, outcome.reason)
-
-    async def on_subtitle_list_committed(self, _event: SubtitleListCommitted) -> None:
-        """Remember the edited state for the current video.
-
-        :param _event: The commit message.
-        """
-        if self._draft is None:
-            return
-        updated = self.browser.commit(self._draft.path, self._draft.entries)
-        video_tree = self._video_tree()
-        video_tree.update_video(updated.path, updated)
-        self._refresh_changes()
-        await self._close_editor()
-        video_tree.focus()
-
-    async def on_subtitle_list_cancelled(self, _event: SubtitleListCancelled) -> None:
-        """Discard the edit and return to the video list.
-
-        :param _event: The cancellation message.
-        """
-        await self._close_editor()
-        self._video_tree().focus()
 
     def on_save_requested(self, _event: SaveRequested) -> None:
         """Prompt to save the committed changes, or notify when none exist.
@@ -900,9 +1160,6 @@ class ReorderSubtitlesApp(App[str | None]):
         if self._tabs().active == "changes-tab":
             self._switch_tab("browse-tab")
             return
-        if self._draft is not None:
-            await self._close_editor()
-            self._video_tree().focus()
         if not self.browser.has_changes:
             self.exit(None)
             return

@@ -23,8 +23,8 @@ from reorder_subtitles.tui import (
     ReorderSubtitlesApp,
     SaveChangesScreen,
     SavedScreen,
-    SubtitleList,
     SubtitlePreview,
+    SubtitleTrackSelector,
     VideoTree,
 )
 from tests.conftest import Workspace
@@ -206,13 +206,13 @@ def _video_prompts(app: ReorderSubtitlesApp) -> list[str]:
 
 def _subtitle_prompts(app: ReorderSubtitlesApp) -> list[str]:
     """Return the visible subtitle-list prompts."""
-    subtitle_list = app.query_one(SubtitleList)
+    subtitle_list = app.query_one(SubtitleTrackSelector)
     return [str(option.prompt) for option in subtitle_list.options]
 
 
 def _selected_tracks(app: ReorderSubtitlesApp) -> list[int]:
     """Return the selected (kept) track values in list order."""
-    return list(app.query_one(SubtitleList).selected)
+    return list(app.query_one(SubtitleTrackSelector).selected)
 
 
 async def _save_from_changes_tab(pilot: Pilot) -> None:
@@ -230,7 +230,7 @@ async def _wait_until(pilot: Pilot, predicate: Callable[[], bool]) -> None:
 async def test_startup_focuses_video_tree_and_space_is_a_noop(
     workspace: Workspace,
 ) -> None:
-    """Startup highlights the first video and Space does not open an editor."""
+    """Startup highlights the first video, reveals its selector, and keeps tree focus."""
     workspace.video("b.mkv", [])
     workspace.video(
         "a.mkv",
@@ -251,9 +251,14 @@ async def test_startup_focuses_video_tree_and_space_is_a_noop(
             "c.mkv  (1 track)",
         ]
 
+        selector = app.query_one(SubtitleTrackSelector)
+        assert not selector.has_focus
+        assert selector.highlighted is None
+        assert app.query_one(SubtitlePreview).text == "Press Enter to load preview"
+
         await pilot.press("space")
 
-        assert len(app.query(SubtitleList)) == 0
+        assert len(app.query(SubtitleTrackSelector)) == 1
         assert video_tree.cursor_node is not None
         assert video_tree.cursor_node.data is not None
         assert video_tree.cursor_node.data.path == workspace.root / "a.mkv"
@@ -285,7 +290,7 @@ async def test_opening_video_shows_tracks_labels_and_focus(
         """Open the video and inspect the subtitle list."""
         await pilot.press("enter")
 
-        subtitle_list = app.query_one(SubtitleList)
+        subtitle_list = app.query_one(SubtitleTrackSelector)
         assert subtitle_list.has_focus
         assert subtitle_list.highlighted == 0
         assert _subtitle_prompts(app) == [
@@ -318,7 +323,7 @@ async def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
         assert preview.read_only
         assert not preview.can_focus
         assert not preview.has_focus
-        assert app.query_one(SubtitleList).has_focus
+        assert app.query_one(SubtitleTrackSelector).has_focus
         assert preview.border_title == "[1] subrip eng — English"
 
     browser = await _load_browser(workspace)
@@ -345,13 +350,15 @@ async def test_preview_title_follows_keyboard_and_mouse_highlight(
         await pilot.press("down")
         assert preview.border_title == "[2] subrip eng — Japanese"
 
-        await pilot.hover(SubtitleList, offset=(2, 1))
-        assert app.query_one(SubtitleList).highlighted == 0
+        await pilot.hover(SubtitleTrackSelector, offset=(2, 1))
+        assert app.query_one(SubtitleTrackSelector).highlighted == 0
         assert preview.border_title == "[1] subrip eng — English"
 
         await pilot.press("escape")
-        assert len(app.query(SubtitleList)) == 0
-        assert preview.border_title == "Subtitle preview"
+        assert len(app.query(SubtitleTrackSelector)) == 1
+        assert app.query_one("#video-tree", VideoTree).has_focus
+        assert app.query_one(SubtitleTrackSelector).highlighted == 0
+        assert preview.border_title == "[1] subrip eng — English"
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
@@ -429,7 +436,15 @@ async def test_preview_caches_successes_and_failures(workspace: Workspace) -> No
         await pilot.pause()
         assert preview.text.startswith("Preview unavailable:")
 
-        await pilot.press("escape", "enter")
+        await pilot.press("escape")
+        await pilot.pause()
+        assert preview.text.startswith("Preview unavailable:")
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert preview.text.startswith("Preview unavailable:")
+
+        await pilot.press("up")
         await pilot.pause()
         assert preview.text == first
 
@@ -617,10 +632,10 @@ async def test_preview_worker_survives_unexpected_extractor_error(
     await _run(browser, scenario, extractor=extractor)
 
 
-async def test_closing_editor_clears_preview_and_cancels_load(
+async def test_leaving_selector_cancels_load_and_shows_placeholder(
     workspace: Workspace,
 ) -> None:
-    """Closing the editor clears the preview and discards a pending extraction."""
+    """Leaving the selector cancels extraction and shows the uncached placeholder."""
     workspace.video("movie.mkv", [workspace.stream(1)])
     started = anyio.Event()
     late_returned = anyio.Event()
@@ -645,8 +660,9 @@ async def test_closing_editor_clears_preview_and_cancels_load(
         await pilot.press("escape")
         await _wait_until(pilot, late_returned.is_set)
         await pilot.pause()
-        assert preview.text == ""
-        assert preview.border_title == "Subtitle preview"
+        assert preview.text == "Press Enter to load preview"
+        assert preview.border_title == "[1] subrip eng"
+        assert app.query_one("#video-tree", VideoTree).has_focus
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario, extractor=extractor)
@@ -846,21 +862,21 @@ async def test_cancelling_preview_kills_ffmpeg_after_grace_period(
         await _wait_until(pilot, lambda: process.kill_calls == 1)
 
         assert process.terminate_calls == 1
-        assert app.query_one(SubtitlePreview).text == ""
+        assert app.query_one(SubtitlePreview).text == "Press Enter to load preview"
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario, extractor=None)
 
 
-async def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
+async def test_trackless_video_shows_inline_status_and_ignores_enter(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A trackless video shows a warning and does not open the editor."""
+    """A trackless video shows an inline status and Enter does nothing."""
     workspace.video("empty.mkv", [])
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Press Enter on the trackless video and capture notifications."""
+        """Press Enter on the trackless video and check the inline status."""
         notifications: list[tuple[str, str]] = []
 
         def record(
@@ -873,25 +889,29 @@ async def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
             notifications.append((message, severity))
 
         monkeypatch.setattr(app, "notify", record)
+        status = app.query_one("#selector-status", Label)
+        assert str(status.render()) == "No subtitle tracks"
+        assert app.query_one(SubtitlePreview).text == ""
+
         await pilot.press("enter")
 
-        assert notifications == [("empty.mkv has no subtitle tracks", "warning")]
-        assert len(app.query(SubtitleList)) == 0
+        assert notifications == []
+        assert len(app.query(SubtitleTrackSelector)) == 0
         assert app.query_one("#video-tree", VideoTree).has_focus
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
 
 
-async def test_probe_failure_marks_row_and_notifies_on_enter(
+async def test_probe_failure_shows_inline_status_and_ignores_enter(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed probe shows a failure label and reports the error on Enter."""
+    """A failed probe shows an inline status and Enter does nothing."""
     movie = workspace.video("bad.mkv", returncode=1, stderr="Invalid data found\n")
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Check the failure label, notification, and closed editor."""
+        """Check the failure label, inline status, and no notification."""
         notifications: list[tuple[str, str]] = []
 
         def record(
@@ -905,32 +925,31 @@ async def test_probe_failure_marks_row_and_notifies_on_enter(
 
         monkeypatch.setattr(app, "notify", record)
         assert _video_prompts(app) == ["bad.mkv  (probe failed)"]
+        status = app.query_one("#selector-status", Label)
+        assert str(status.render()) == (
+            f"Probe failed: ffprobe failed for {movie}: Invalid data found"
+        )
 
         await pilot.press("enter")
 
-        assert notifications == [
-            (
-                f"bad.mkv could not be probed: ffprobe failed for {movie}: Invalid data found",
-                "error",
-            ),
-        ]
-        assert len(app.query(SubtitleList)) == 0
+        assert notifications == []
+        assert len(app.query(SubtitleTrackSelector)) == 0
         assert app.query_one("#video-tree", VideoTree).has_focus
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
 
 
-async def test_probe_failure_for_missing_ffprobe_notifies(
+async def test_probe_failure_for_missing_ffprobe_shows_inline_status(
     workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An executable failure after preflight becomes a per-row probe failure."""
+    """An executable failure after preflight becomes an inline probe failure."""
     workspace.video("movie.mkv")
     workspace.missing_ffprobe = True
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Check the failure label and notification."""
+        """Check the failure label and inline status."""
         notifications: list[tuple[str, str]] = []
 
         def record(
@@ -944,15 +963,14 @@ async def test_probe_failure_for_missing_ffprobe_notifies(
 
         monkeypatch.setattr(app, "notify", record)
         assert _video_prompts(app) == ["movie.mkv  (probe failed)"]
+        status = app.query_one("#selector-status", Label)
+        assert str(status.render()) == (
+            "Probe failed: ffprobe is required but was not found on PATH"
+        )
 
         await pilot.press("enter")
 
-        assert notifications == [
-            (
-                "movie.mkv could not be probed: ffprobe is required but was not found on PATH",
-                "error",
-            ),
-        ]
+        assert notifications == []
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
@@ -1010,36 +1028,19 @@ async def test_probe_failure_for_missing_ffprobe_notifies(
 )
 async def test_malformed_ffprobe_output_becomes_probe_failure(
     workspace: Workspace,
-    monkeypatch: pytest.MonkeyPatch,
     stdout: str,
     fragments: tuple[str, ...],
 ) -> None:
-    """Malformed ffprobe output is reported through the row's failure."""
+    """Malformed ffprobe output is reported through the inline failure status."""
     movie = workspace.video("movie.mkv", stdout=stdout)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Enter on the failed row and inspect the notification."""
-        notifications: list[tuple[str, str]] = []
-
-        def record(
-            message: str,
-            *,
-            severity: str = "information",
-            **_: object,
-        ) -> None:
-            """Record notification calls."""
-            notifications.append((message, severity))
-
-        monkeypatch.setattr(app, "notify", record)
+        """Inspect the failed row's inline status."""
         assert _video_prompts(app) == ["movie.mkv  (probe failed)"]
-
-        await pilot.press("enter")
-
-        assert len(notifications) == 1
-        message, severity = notifications[0]
-        assert severity == "error"
+        status = app.query_one("#selector-status", Label)
+        message = str(status.render())
         assert message.startswith(
-            f"movie.mkv could not be probed: ffprobe returned invalid data for {movie}: ",
+            f"Probe failed: ffprobe returned invalid data for {movie}: ",
         )
         for fragment in fragments:
             assert fragment in message
@@ -1062,10 +1063,10 @@ async def test_empty_ffprobe_output_is_treated_as_no_tracks(
     await _run(browser, scenario)
 
 
-async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
+async def test_toggle_and_reorder_auto_commit_immediately(
     workspace: Workspace,
 ) -> None:
-    """Committing an edit updates the prompt and persists when reopened."""
+    """Toggle and move auto-commit without Enter and persist after leaving."""
     workspace.video(
         "movie.mkv",
         [
@@ -1075,7 +1076,7 @@ async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
     )
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Toggle, move, commit, and reopen the video."""
+        """Toggle, move, leave the selector, and reopen the video."""
         await pilot.press("enter", "space", "ctrl+down")
 
         assert _subtitle_prompts(app) == [
@@ -1083,12 +1084,13 @@ async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
             "[1] subrip eng — English",
         ]
         assert _selected_tracks(app) == [2]
-
-        await pilot.press("enter")
-
-        assert len(app.query(SubtitleList)) == 0
-        assert app.query_one("#video-tree", VideoTree).has_focus
         assert _video_prompts(app) == ["movie.mkv  (2 tracks) *"]
+
+        await pilot.press("escape")
+
+        assert app.query_one("#video-tree", VideoTree).has_focus
+        assert len(app.query(SubtitleTrackSelector)) == 1
+        assert app.query_one(SubtitleTrackSelector).highlighted == 1
 
         await pilot.press("enter")
 
@@ -1102,64 +1104,112 @@ async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
     await _run(browser, scenario)
 
 
-async def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
+async def test_reveal_memory_and_preview_stability_within_video(
     workspace: Workspace,
 ) -> None:
-    """Reverting closes the editor without changing committed state."""
-    workspace.video(
+    """Unfocused reveal uses placeholders; moving a track keeps its preview."""
+    movie = workspace.video(
         "movie.mkv",
         [
             workspace.stream(1, title="English"),
             workspace.stream(2, title="Japanese"),
         ],
     )
+    workspace.subtitle_text("movie.mkv", 1, "first")
+    workspace.subtitle_text("movie.mkv", 2, "second")
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Make an uncommitted edit, cancel, and reopen."""
-        await pilot.press("enter", "space", "ctrl+down", "escape")
-
-        assert len(app.query(SubtitleList)) == 0
-        assert app.query_one("#video-tree", VideoTree).has_focus
-        assert _video_prompts(app) == ["movie.mkv  (2 tracks)"]
+        """Focus the selector, reorder the second track, and return to it."""
+        selector = app.query_one(SubtitleTrackSelector)
+        preview = app.query_one(SubtitlePreview)
+        assert not selector.has_focus
+        assert selector.highlighted is None
+        assert preview.text == "Press Enter to load preview"
+        assert workspace.extraction_requests == []
 
         await pilot.press("enter")
+        await _wait_until(pilot, lambda: preview.text == "first")
+        assert selector.has_focus
+        assert selector.highlighted == 0
 
+        await pilot.press("down")
+        await _wait_until(pilot, lambda: preview.text == "second")
+
+        await pilot.press("ctrl+up")
         assert _subtitle_prompts(app) == [
-            "[1] subrip eng — English",
             "[2] subrip eng — Japanese",
+            "[1] subrip eng — English",
         ]
-        assert _selected_tracks(app) == [1, 2]
+        assert selector.highlighted == 0
+        assert preview.text == "second"
+        assert workspace.extraction_requests == [(movie, 1), (movie, 2)]
+
+        await pilot.press("escape")
+        assert not selector.has_focus
+        assert selector.highlighted == 0
+        assert preview.text == "second"
+
+        await pilot.press("enter")
+        assert selector.has_focus
+        assert selector.highlighted == 0
+        assert preview.text == "second"
+        assert workspace.extraction_requests == [(movie, 1), (movie, 2)]
 
     browser = await _load_browser(workspace)
-    await _run(browser, scenario)
+    await _run(browser, scenario, extractor=workspace.extractor)
 
 
-async def test_reopening_after_commit_reverts_to_committed_state(
+async def test_video_switch_uses_placeholder_or_cached_remembered_preview(
     workspace: Workspace,
 ) -> None:
-    """Escape restores the state from when the editor opened, not the original."""
-    workspace.video(
-        "movie.mkv",
+    """Switching videos avoids extraction and restores cached remembered previews."""
+    movie_a = workspace.video(
+        "a.mkv",
         [
             workspace.stream(1, title="English"),
             workspace.stream(2, title="Japanese"),
         ],
     )
+    movie_b = workspace.video("b.mkv", [workspace.stream(9, title="French")])
+    workspace.subtitle_text("a.mkv", 1, "first")
+    workspace.subtitle_text("a.mkv", 2, "second")
+    workspace.subtitle_text("b.mkv", 9, "french")
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Commit a toggle, reopen, edit, cancel, and reopen again."""
-        await pilot.press("enter", "space", "enter")
+        """Browse from a.mkv to b.mkv and back without new extraction."""
+        preview = app.query_one(SubtitlePreview)
+        await pilot.press("enter")
+        await _wait_until(pilot, lambda: preview.text == "first")
+        await pilot.press("down")
+        await _wait_until(pilot, lambda: preview.text == "second")
+        await pilot.press("escape", "down")
 
-        await pilot.press("enter", "space", "escape")
-
-        assert _video_prompts(app) == ["movie.mkv  (2 tracks) *"]
+        selector_b = app.query_one(SubtitleTrackSelector)
+        assert selector_b.highlighted is None
+        assert preview.text == "Press Enter to load preview"
+        assert workspace.extraction_requests == [(movie_a, 1), (movie_a, 2)]
 
         await pilot.press("enter")
+        await _wait_until(pilot, lambda: preview.text == "french")
+        await pilot.press("escape", "up")
 
-        assert _selected_tracks(app) == [2]
+        selector_a = app.query_one(SubtitleTrackSelector)
+        assert not selector_a.has_focus
+        assert selector_a.highlighted == 1
+        assert preview.text == "second"
+        assert workspace.extraction_requests == [
+            (movie_a, 1),
+            (movie_a, 2),
+            (movie_b, 9),
+        ]
+
+        await pilot.press("enter")
+        assert selector_a.has_focus
+        assert selector_a.highlighted == 1
+        assert preview.text == "second"
 
     browser = await _load_browser(workspace)
-    await _run(browser, scenario)
+    await _run(browser, scenario, extractor=workspace.extractor)
 
 
 async def test_editing_back_to_original_clears_changed_mark(
@@ -1175,14 +1225,14 @@ async def test_editing_back_to_original_clears_changed_mark(
     )
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Toggle off, commit, toggle back on, commit, and exit."""
-        await pilot.press("enter", "space", "enter")
+        """Toggle off, toggle back on, leave the selector, and exit."""
+        await pilot.press("enter", "space")
         assert _video_prompts(app) == ["movie.mkv  (2 tracks) *"]
 
-        await pilot.press("enter", "space", "enter")
+        await pilot.press("space")
         assert _video_prompts(app) == ["movie.mkv  (2 tracks)"]
 
-        await pilot.press("escape")
+        await pilot.press("escape", "escape")
 
     browser = await _load_browser(workspace)
     app = await _run(browser, scenario)
@@ -1213,7 +1263,7 @@ async def test_reorder_clamps_at_ends_and_follows_highlight(
             "[1] subrip eng — A",
             "[3] subrip eng — C",
         ]
-        assert app.query_one(SubtitleList).highlighted == 1
+        assert app.query_one(SubtitleTrackSelector).highlighted == 1
         assert _selected_tracks(app) == [2, 3]
 
         await pilot.press("ctrl+down")
@@ -1222,7 +1272,7 @@ async def test_reorder_clamps_at_ends_and_follows_highlight(
             "[3] subrip eng — C",
             "[1] subrip eng — A",
         ]
-        assert app.query_one(SubtitleList).highlighted == 2
+        assert app.query_one(SubtitleTrackSelector).highlighted == 2
 
         await pilot.press("ctrl+down")
         assert _subtitle_prompts(app) == [
@@ -1230,7 +1280,7 @@ async def test_reorder_clamps_at_ends_and_follows_highlight(
             "[3] subrip eng — C",
             "[1] subrip eng — A",
         ]
-        assert app.query_one(SubtitleList).highlighted == 2
+        assert app.query_one(SubtitleTrackSelector).highlighted == 2
 
         await pilot.press("ctrl+up")
         assert _subtitle_prompts(app) == [
@@ -1238,7 +1288,7 @@ async def test_reorder_clamps_at_ends_and_follows_highlight(
             "[1] subrip eng — A",
             "[3] subrip eng — C",
         ]
-        assert app.query_one(SubtitleList).highlighted == 1
+        assert app.query_one(SubtitleTrackSelector).highlighted == 1
 
         await pilot.press("ctrl+up")
         assert _subtitle_prompts(app) == [
@@ -1246,43 +1296,43 @@ async def test_reorder_clamps_at_ends_and_follows_highlight(
             "[2] subrip eng — B",
             "[3] subrip eng — C",
         ]
-        assert app.query_one(SubtitleList).highlighted == 0
+        assert app.query_one(SubtitleTrackSelector).highlighted == 0
 
         await pilot.press("ctrl+up")
-        assert app.query_one(SubtitleList).highlighted == 0
+        assert app.query_one(SubtitleTrackSelector).highlighted == 0
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
 
 
-async def test_ctrl_c_discards_open_editor_and_exits_without_changes(
+async def test_ctrl_c_exits_without_changes(
     workspace: Workspace,
 ) -> None:
-    """Ctrl+C with only uncommitted edits discards them and exits."""
+    """Ctrl+C exits immediately when no changes exist."""
     workspace.video(
         "movie.mkv",
         [workspace.stream(1), workspace.stream(2)],
     )
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Open the editor, edit without committing, and press Ctrl+C."""
-        await pilot.press("enter", "space", "ctrl+c")
+        """Focus the selector and press Ctrl+C."""
+        await pilot.press("enter", "ctrl+c")
 
     browser = await _load_browser(workspace)
     app = await _run(browser, scenario)
     assert app.return_value is None
 
 
-async def test_ctrl_c_discards_open_editor_and_committed_changes(
+async def test_ctrl_c_discards_selector_and_committed_changes(
     workspace: Workspace,
 ) -> None:
-    """Ctrl+C discards an open editor and committed changes and exits."""
+    """Ctrl+C discards selector focus and committed changes and exits."""
     workspace.video("a.mkv", [workspace.stream(1)])
     workspace.video("b.mkv", [workspace.stream(2), workspace.stream(3)])
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Commit a change on a.mkv, start editing b.mkv, then press Ctrl+C."""
-        await pilot.press("enter", "space", "enter")
+        """Auto-commit a change on a.mkv, start editing b.mkv, then press Ctrl+C."""
+        await pilot.press("enter", "space", "escape")
 
         await pilot.press("down", "enter", "space", "ctrl+c")
 
@@ -1301,8 +1351,8 @@ async def test_browse_escape_prompts_discard_with_cancel_focused(
     )
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Commit a change, press Escape, and accept the default Cancel."""
-        await pilot.press("enter", "space", "enter")
+        """Auto-commit a change, leave the selector, press Escape, and cancel."""
+        await pilot.press("enter", "space", "escape")
 
         await pilot.press("escape")
 
@@ -1332,8 +1382,8 @@ async def test_save_summary_reports_none_kept_when_all_tracks_dropped(
     )
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Drop the only track, commit, and save from Changes."""
-        await pilot.press("enter", "space", "enter")
+        """Drop the only track, auto-commit, and save from Changes."""
+        await pilot.press("enter", "space")
         await _save_from_changes_tab(pilot)
 
     browser = await _load_browser(workspace)
@@ -1363,9 +1413,9 @@ async def test_save_summary_lists_changed_videos_in_list_order(
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Change b.mkv first, then a.mkv, then save."""
-        await pilot.press("down", "enter", "space", "enter")
+        await pilot.press("down", "enter", "space", "escape")
 
-        await pilot.press("up", "enter", "space", "enter")
+        await pilot.press("up", "enter", "space", "escape")
 
         assert _video_prompts(app) == [
             "a.mkv  (1 track) *",
@@ -1397,7 +1447,7 @@ async def test_discard_choice_returns_none(workspace: Workspace) -> None:
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Make a change, exit with Escape, and click Discard."""
-        await pilot.press("enter", "space", "enter", "escape")
+        await pilot.press("enter", "space", "escape", "escape")
         await pilot.click("#discard")
 
     browser = await _load_browser(workspace)
@@ -1413,7 +1463,7 @@ async def test_cancel_choice_returns_to_app_and_focuses_video_list(
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the modal and click Cancel."""
-        await pilot.press("enter", "space", "enter", "escape")
+        await pilot.press("enter", "space", "escape", "escape")
 
         assert isinstance(app.screen, ConfirmScreen)
 
@@ -1435,7 +1485,7 @@ async def test_modal_escape_cancels_without_exiting(
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the modal and dismiss it with Escape."""
-        await pilot.press("enter", "space", "enter")
+        await pilot.press("enter", "space", "escape")
 
         await pilot.press("escape")
         assert isinstance(app.screen, ConfirmScreen)
@@ -1454,7 +1504,7 @@ async def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> No
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the modal and press Ctrl+C."""
-        await pilot.press("enter", "space", "enter")
+        await pilot.press("enter", "space", "escape")
 
         await pilot.press("escape")
         assert isinstance(app.screen, ConfirmScreen)
@@ -1589,13 +1639,13 @@ async def test_save_summary_mirrors_relative_paths_in_tree_preorder(
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Change z.mkv and sub/b.mkv, then save."""
-        await pilot.press("down", "enter", "space", "enter")
+        await pilot.press("down", "enter", "space", "escape")
 
         await pilot.press("up", "up", "enter")
         with anyio.fail_after(5):
             while "b.mkv  (1 track)" not in _video_prompts(app):
                 await pilot.pause()
-        await pilot.press("down", "enter", "space", "enter")
+        await pilot.press("down", "enter", "space", "escape")
 
         await _save_from_changes_tab(pilot)
 
@@ -1640,8 +1690,8 @@ async def test_changes_tab_shows_live_committed_changes_and_empty_state(
         changes = app.query_one(ChangesView)
         assert changes.text == "No changes yet"
 
-        await pilot.press("enter", "space", "ctrl+down", "enter")
-        await pilot.press("down", "enter", "ctrl+down", "enter")
+        await pilot.press("enter", "space", "ctrl+down", "escape")
+        await pilot.press("down", "enter", "ctrl+down", "escape")
 
         await pilot.press("]")
         assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
@@ -1661,10 +1711,10 @@ async def test_changes_tab_shows_live_committed_changes_and_empty_state(
     await _run(browser, scenario)
 
 
-async def test_changes_tab_switching_preserves_open_draft_and_escape_returns(
+async def test_changes_tab_switching_preserves_selector_and_escape_returns(
     workspace: Workspace,
 ) -> None:
-    """Switching tabs keeps an uncommitted draft, and Escape on Changes returns."""
+    """Switching tabs preserves selector state, and Escape on Changes returns."""
     workspace.video(
         "movie.mkv",
         [
@@ -1674,28 +1724,28 @@ async def test_changes_tab_switching_preserves_open_draft_and_escape_returns(
     )
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Open a draft, switch tabs both ways, and return with Escape."""
+        """Auto-commit a toggle, switch tabs both ways, and return with Escape."""
         await pilot.press("enter", "space")
-        subtitle_list = app.query_one(SubtitleList)
-        assert subtitle_list.has_focus
+        selector = app.query_one(SubtitleTrackSelector)
+        assert selector.has_focus
         assert _selected_tracks(app) == [2]
 
         await pilot.press("]")
         assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
         assert app.query_one(ChangesView).has_focus
-        assert len(app.query(SubtitleList)) == 1
+        assert len(app.query(SubtitleTrackSelector)) == 1
         assert _selected_tracks(app) == [2]
 
         await pilot.press("[")
         assert app.query_one("#tabs", TabbedContent).active == "browse-tab"
-        assert subtitle_list.has_focus
+        assert selector.has_focus
         assert _selected_tracks(app) == [2]
 
         await pilot.press("]")
         await pilot.press("escape")
 
         assert app.query_one("#tabs", TabbedContent).active == "browse-tab"
-        assert subtitle_list.has_focus
+        assert selector.has_focus
         assert _selected_tracks(app) == [2]
 
     browser = await _load_browser(workspace)
@@ -1721,7 +1771,7 @@ async def test_changes_tab_save_flow_shows_success_prompt_then_exits(
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Drop track 1, move it to the end, commit, and save from Changes."""
-        await pilot.press("enter", "space", "ctrl+down", "ctrl+down", "enter")
+        await pilot.press("enter", "space", "ctrl+down", "ctrl+down")
         await pilot.press("]")
 
         await pilot.press(save_key)
@@ -1759,7 +1809,7 @@ async def test_changes_tab_save_cancel_returns_focus_to_changes(
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Make a change, open the save prompt on Changes, and cancel."""
-        await pilot.press("enter", "space", "enter", "]")
+        await pilot.press("enter", "space", "]")
         await pilot.press("enter")
         assert isinstance(app.screen, SaveChangesScreen)
 
@@ -1809,3 +1859,156 @@ async def test_changes_tab_save_with_no_changes_notifies_instead_of_prompting(
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
+
+
+async def test_unfocused_selector_hover_is_inert_and_click_toggles(
+    workspace: Workspace,
+) -> None:
+    """Hover is inert while unfocused; clicking focuses and toggles a track."""
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    workspace.subtitle_text("movie.mkv", 1, "first")
+    workspace.subtitle_text("movie.mkv", 2, "second")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Hover the unfocused selector, click a track, then hover when focused."""
+        selector = app.query_one(SubtitleTrackSelector)
+        preview = app.query_one(SubtitlePreview)
+
+        await pilot.hover(SubtitleTrackSelector, offset=(2, 1))
+        assert not selector.has_focus
+        assert selector.highlighted is None
+        assert preview.text == "Press Enter to load preview"
+        assert workspace.extraction_requests == []
+
+        await pilot.click(SubtitleTrackSelector, offset=(2, 1))
+        await _wait_until(pilot, lambda: preview.text == "first")
+        assert selector.has_focus
+        assert selector.highlighted == 0
+        assert _selected_tracks(app) == [2]
+        assert _video_prompts(app) == ["movie.mkv  (2 tracks) *"]
+
+        await pilot.hover(SubtitleTrackSelector, offset=(2, 2))
+        await _wait_until(pilot, lambda: preview.text == "second")
+        assert selector.highlighted == 1
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=workspace.extractor)
+
+
+async def test_hiding_selector_on_directory_preserves_memory(
+    workspace: Workspace,
+) -> None:
+    """Highlighting a directory hides the selector but keeps per-video memory."""
+    workspace.directory("sub")
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    workspace.subtitle_text("movie.mkv", 1, "first")
+    workspace.subtitle_text("movie.mkv", 2, "second")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Remember the second track, hide on the directory, and return."""
+        preview = app.query_one(SubtitlePreview)
+        await pilot.press("enter", "down")
+        await _wait_until(pilot, lambda: preview.text == "second")
+        await pilot.press("escape", "up")
+
+        assert len(app.query(SubtitleTrackSelector)) == 0
+        assert preview.text == ""
+        assert preview.border_title == "Subtitle preview"
+
+        await pilot.press("down")
+        selector = app.query_one(SubtitleTrackSelector)
+        assert not selector.has_focus
+        assert selector.highlighted == 1
+        assert preview.text == "second"
+        assert preview.border_title == "[2] subrip eng — Japanese"
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=workspace.extractor)
+
+
+async def test_highlighted_unprobed_video_shows_inline_probing_status(
+    workspace: Workspace,
+) -> None:
+    """Highlighting an unprobed video immediately probes it with inline status."""
+    workspace.video("movie.mkv", [workspace.stream(1, title="English")])
+    started = anyio.Event()
+    release = anyio.Event()
+
+    async def delayed_runner(command: Sequence[str]) -> CommandResult:
+        """Wait until released before probing the video."""
+        started.set()
+        await release.wait()
+        return await workspace.runner(command)
+
+    browser = VideoBrowser(
+        workspace.root,
+        partial(probe_subtitles, runner=delayed_runner),
+    )
+    app = ReorderSubtitlesApp(browser, preview_debounce=0.0)
+    async with app.run_test() as pilot:
+        tree = app.query_one("#video-tree", VideoTree)
+        with anyio.fail_after(5):
+            while tree.root.data is None or not tree.root.data.loaded:
+                await pilot.pause()
+        await _wait_until(pilot, started.is_set)
+        await _wait_until(pilot, lambda: bool(app.query("#selector-status")))
+
+        status = app.query_one("#selector-status", Label)
+        assert str(status.render()) == "Probing subtitle tracks…"
+        assert len(app.query(SubtitleTrackSelector)) == 0
+
+        await pilot.press("enter")
+        assert tree.has_focus
+        assert len(app.query(SubtitleTrackSelector)) == 0
+
+        release.set()
+        await _wait_until(pilot, lambda: bool(app.query(SubtitleTrackSelector)))
+        selector = app.query_one(SubtitleTrackSelector)
+        assert not selector.has_focus
+        assert selector.highlighted is None
+        assert app.query_one(SubtitlePreview).text == "Press Enter to load preview"
+
+
+async def test_boundary_move_is_a_noop_without_preview_reload(
+    workspace: Workspace,
+) -> None:
+    """Moving past the top clamps without changing state or reloading preview."""
+    movie = workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    workspace.subtitle_text("movie.mkv", 1, "first")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Focus the first track and attempt to move it above the top."""
+        preview = app.query_one(SubtitlePreview)
+        await pilot.press("enter")
+        await _wait_until(pilot, lambda: preview.text == "first")
+
+        await pilot.press("ctrl+up")
+
+        assert _subtitle_prompts(app) == [
+            "[1] subrip eng — English",
+            "[2] subrip eng — Japanese",
+        ]
+        assert _video_prompts(app) == ["movie.mkv  (2 tracks)"]
+        assert preview.text == "first"
+        assert workspace.extraction_requests == [(movie, 1)]
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=workspace.extractor)
