@@ -23,6 +23,8 @@ from reorder_subtitles.tui import (
 )
 from tests.conftest import Workspace
 
+pytestmark = pytest.mark.unit
+
 
 async def _load_videos(workspace: Workspace) -> VideoCollection:
     """Load videos through the CLI seam so fixtures use real temp files."""

@@ -15,6 +15,8 @@ from reorder_subtitles._core import (
 from reorder_subtitles.cli import main
 from tests.conftest import Workspace
 
+pytestmark = pytest.mark.unit
+
 
 async def _unexpected_app(_videos: object) -> str | None:
     """Fail if the app is launched when it should not be."""

@@ -42,8 +42,12 @@ branch = true
 source = ["src/"]
 
 [tool.pytest]
-addopts = ["--cov", "--cov-report=term"]
+addopts = ["--cov", "--cov-report=term", "-m", "unit"]
 anyio_mode = "auto"
+markers = [
+    "unit: fast, hermetic tests with no external executables",
+    "integration: tests that run real ffmpeg and ffprobe against sample videos",
+]
 
 [tool.ruff]
 line-length = 100
