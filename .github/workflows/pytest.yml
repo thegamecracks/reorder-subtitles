@@ -6,17 +6,17 @@ on:
       - "main"
     paths:
       - ".github/workflows/pytest.yml"
+      - "tests/integration/videos/**"
       - "**.py"
       - "**/pyproject.toml"
       - "uv.lock"
-      - "tests/integration/videos/**"
   pull_request:
     paths:
       - ".github/workflows/pytest.yml"
+      - "tests/integration/videos/**"
       - "**.py"
       - "**/pyproject.toml"
       - "uv.lock"
-      - "tests/integration/videos/**"
 
 permissions:
   contents: read
