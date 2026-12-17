@@ -1,11 +1,16 @@
 # Reorder Subtitles
 
-A TUI for reordering and toggling subtitle tracks in a flat folder of videos.
+A TUI for reordering and toggling subtitle tracks across folders of videos.
 
 ## Language
 
-**Video collection**: The ordered set of videos in the folder being edited, keyed by path, tracking
-each video's original and committed subtitle state. _Avoid_: video list, session, workspace
+**Video browser**: The app-lifetime module rooted at the input directory that lists directories,
+probes videos lazily, caches outcomes, and owns the **Video collection**. _Avoid_: file browser,
+video loader, session
+
+**Video collection**: The videos discovered across browsed directories, keyed by resolved path and
+tracking each video's original and committed subtitle state and probe outcome. _Avoid_: video list,
+session, workspace
 
 **Subtitle track**: One subtitle stream in a video, identified by its stream index and described by
 its codec, language, and title. _Avoid_: subtitle stream, track entry

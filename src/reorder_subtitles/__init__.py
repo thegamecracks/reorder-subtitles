@@ -1,4 +1,4 @@
-"""Interactively reorder and toggle subtitle tracks in a flat folder of videos."""
+"""Interactively reorder and toggle subtitle tracks across folders of videos."""
 
 from .cli import main, main_sync
 

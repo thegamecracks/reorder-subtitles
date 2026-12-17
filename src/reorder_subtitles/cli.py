@@ -1,32 +1,38 @@
-"""Interactively reorder and toggle subtitle tracks in a folder of videos.
+"""Interactively reorder and toggle subtitle tracks across folders of videos.
 
 Usage:
     uv run reorder-subtitles [DIRECTORY]
 
-DIRECTORY defaults to the current directory. Supported video files
-(``.mkv``, ``.mp4``, or ``.webm``, case-insensitive) are discovered with
-``ffprobe`` (installed alongside ``ffmpeg``) as directories are browsed.
+DIRECTORY defaults to the current directory. The app browses it and its
+subdirectories. Supported video files (``.mkv``, ``.mp4``, or ``.webm``,
+case-insensitive) are listed as directories are expanded, and dot-entries and
+non-video files are hidden. Subtitle tracks are discovered with ``ffprobe``
+(installed alongside ``ffmpeg``).
 
 Behaviour:
-- The first SelectionList shows every video, sorted by filename. Videos without
-  subtitle tracks are listed with "(no subtitle tracks)" and cannot be opened.
-- Enter on a video mounts and focuses a second SelectionList beneath it.
-  Tracks are labelled ``[stream_index] codec language — title`` and all start
-  checked (checked means "keep in output").
+- The first DirectoryTree shows visible directories and videos. Videos are
+  probed lazily as their directory loads; a failed probe is marked
+  "(probe failed)" and reports the error on Enter. Videos without subtitle
+  tracks are listed with "(no subtitle tracks)" and cannot be opened.
+- Enter on a directory expands or collapses it. Enter on a video mounts and
+  focuses a SelectionList beneath the tree. Tracks are labelled
+  ``[stream_index] codec language — title`` and all start checked (checked means
+  "keep in output").
 - In the subtitle list: Up/Down or hovering highlights a track and previews its
   raw SRT text in a read-only pane, extracted with ffmpeg after a short
   debounce and cached for the app run (including failures). Space toggles a
   track, Ctrl+Up/Ctrl+Down reorders the highlighted track (clamped at the ends,
   highlight follows the track), Enter commits the video's new state, and
   Escape reverts to the snapshot taken when the list was opened.
-- Escape on the video list opens a Save / Discard / Cancel modal.
-  Save prints the planned output (no files are written yet); Discard exits
-  without saving; Cancel returns to the app. If the committed state matches the
-  original state, the app exits immediately without prompting. Any open,
-  uncommitted subtitle list is discarded first.
+- Escape on the video tree opens a Save / Discard / Cancel modal.
+  Save prints the planned output (no files are written yet), mirroring changed
+  videos' paths relative to the root under ``reorder_subtitles_output/``;
+  Discard exits without saving; Cancel returns to the app. If the committed
+  state matches the original state, the app exits immediately without
+  prompting. Any open, uncommitted subtitle list is discarded first.
 - Ctrl+C exits immediately and discards all changes, including any open,
   uncommitted subtitle list or confirmation modal.
-- Changed videos are marked with ``*`` in the video list.
+- Changed videos are marked with ``*`` in the video tree.
 """
 
 from __future__ import annotations
