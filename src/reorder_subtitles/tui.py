@@ -18,7 +18,13 @@ from textual.widgets import Button, Footer, Label, SelectionList, TextArea
 from textual.widgets.selection_list import Selection
 from textual.worker import Worker, WorkerCancelled
 
-from ._core import VideoCollection, track_label, video_prompt
+from ._browser import (
+    ProbeFailure,
+    VideoBrowser,
+    VideoState,
+    track_label,
+    video_row_prompt,
+)
 from ._editor import SubtitleDraft
 from ._ffmpeg import extract_subtitle_text
 from ._ffprobe import Track
@@ -388,19 +394,19 @@ class ReorderSubtitlesApp(App[str | None]):
 
     def __init__(
         self,
-        videos: VideoCollection,
+        browser: VideoBrowser,
         *,
         extractor: SubtitleExtractor = extract_subtitle_text,
         preview_debounce: float = 0.15,
     ) -> None:
-        """Store the video collection, extractor, and preview debounce delay.
+        """Store the video browser, extractor, and preview debounce delay.
 
-        :param videos: The video collection to display and edit.
+        :param browser: The video browser to display and edit.
         :param extractor: The async callable that extracts subtitle text.
         :param preview_debounce: Seconds to wait before extracting uncached text.
         """
         super().__init__()
-        self.collection = videos
+        self.browser = browser
         self._preview_loader = SubtitlePreviewLoader(
             extractor,
             debounce=preview_debounce,
@@ -416,8 +422,15 @@ class ReorderSubtitlesApp(App[str | None]):
                     "Select a video and press Enter to edit its subtitle tracks.",
                     id="video-title",
                 )
+                listing = self.browser.list_directory(self.browser.root)
                 yield VideoList(
-                    *[Selection(video_prompt(video), video.path) for video in self.collection],
+                    *[
+                        Selection(
+                            video_row_prompt(path, self.browser.outcome(path)),
+                            path,
+                        )
+                        for path in listing.videos
+                    ],
                     id="video-list",
                 )
                 yield Label("", id="subtitle-title")
@@ -429,7 +442,7 @@ class ReorderSubtitlesApp(App[str | None]):
         """Focus the video list, highlight the first video, and start the preview worker."""
         self.query_one("#subtitle-content", Vertical).display = False
         video_list = self.query_one("#video-list", VideoList)
-        if self.collection:
+        if video_list.options:
             video_list.highlighted = 0
         video_list.focus()
         self._preview_worker = self.run_worker(
@@ -461,15 +474,23 @@ class ReorderSubtitlesApp(App[str | None]):
 
         :param event: The message containing the chosen video's path.
         """
-        video = self.collection.get(event.path)
-        if not video.committed:
-            self.notify(f"{video.label} has no subtitle tracks", severity="warning")
+        outcome = self.browser.outcome(event.path)
+        if isinstance(outcome, ProbeFailure):
+            self.notify(
+                f"{event.path.name} could not be probed: {outcome.message}",
+                severity="error",
+            )
+            return
+        if not isinstance(outcome, VideoState):
+            return
+        if not outcome.committed:
+            self.notify(f"{outcome.label} has no subtitle tracks", severity="warning")
             return
         await self._close_editor()
-        draft = SubtitleDraft(video.path, video.committed)
+        draft = SubtitleDraft(outcome.path, outcome.committed)
         self._draft = draft
         self.query_one("#subtitle-title", Label).update(
-            f"Subtitles — {video.label}  "
+            f"Subtitles — {outcome.label}  "
             "(Space toggle · Ctrl+↑/↓ reorder · Enter confirm · Esc revert)",
         )
         content = self.query_one("#subtitle-content", Vertical)
@@ -544,14 +565,17 @@ class ReorderSubtitlesApp(App[str | None]):
         """
         if self._draft is None:
             return
-        updated = self.collection.commit(self._draft.path, self._draft.entries)
+        updated = self.browser.commit(self._draft.path, self._draft.entries)
         video_list = self._video_list()
         index = next(
             index
             for index in range(len(video_list.options))
             if video_list.get_option_at_index(index).value == updated.path
         )
-        video_list.replace_option_prompt_at_index(index, video_prompt(updated))
+        video_list.replace_option_prompt_at_index(
+            index,
+            video_row_prompt(updated.path, updated),
+        )
         await self._close_editor()
         video_list.focus()
 
@@ -585,7 +609,7 @@ class ReorderSubtitlesApp(App[str | None]):
         if self._draft is not None:
             await self._close_editor()
             self._video_list().focus()
-        if not self.collection.has_changes:
+        if not self.browser.has_changes:
             self.exit(None)
             return
         self.push_screen(ConfirmScreen(), self._handle_confirm)
@@ -599,7 +623,7 @@ class ReorderSubtitlesApp(App[str | None]):
         :param result: The selected modal action, or ``None`` if dismissed.
         """
         if result == "save":
-            self.exit(self.collection.save_summary())
+            self.exit(self.browser.save_summary())
         elif result == "discard":
             self.exit(None)
         else:

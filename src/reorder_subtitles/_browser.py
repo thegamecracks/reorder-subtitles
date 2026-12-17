@@ -1,0 +1,308 @@
+"""Lazy directory browsing, video probing, state, and formatting logic."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import anyio
+
+from ._errors import AppError, TrackMismatchError
+from ._ffprobe import Track
+
+VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
+OUTPUT_DIR = Path("reorder_subtitles_output")
+
+ProbeSubtitles = Callable[[Path], Awaitable[Sequence[Track]]]
+
+
+@dataclass(frozen=True)
+class TrackEntry:
+    """A track plus whether it should be kept in the output."""
+
+    track: Track
+    checked: bool
+
+
+@dataclass(frozen=True)
+class VideoState:
+    """Original and committed subtitle state for one video."""
+
+    path: Path
+    original: tuple[TrackEntry, ...]
+    committed: tuple[TrackEntry, ...]
+
+    @property
+    def label(self) -> str:
+        """Return the video filename used in lists and summaries.
+
+        :returns: The name of the video file.
+        """
+        return self.path.name
+
+    @property
+    def changed(self) -> bool:
+        """Whether the committed state differs from the original state.
+
+        :returns:
+            ``True`` if the committed entries differ from the original entries,
+            otherwise ``False``.
+        """
+        return self.committed != self.original
+
+    def with_committed(self, entries: Sequence[TrackEntry]) -> VideoState:
+        """Return a new state with *entries* committed after validating tracks.
+
+        :param entries: The ordered track entries to commit.
+        :returns: A new video state with the given committed entries.
+        :raises TrackMismatchError:
+            If *entries* does not contain exactly the same tracks as the original state.
+        """
+        if Counter(entry.track for entry in entries) != Counter(
+            entry.track for entry in self.original
+        ):
+            raise TrackMismatchError
+        return VideoState(self.path, self.original, tuple(entries))
+
+
+@dataclass(frozen=True)
+class ProbeFailure:
+    """A video whose subtitle probe failed."""
+
+    message: str
+
+
+ProbeOutcome = VideoState | ProbeFailure
+
+
+@dataclass(frozen=True)
+class DirectoryListing:
+    """Filtered direct children of one directory, in tree order."""
+
+    directories: tuple[Path, ...]
+    videos: tuple[Path, ...]
+
+
+class VideoBrowser:
+    """Lazy directory and video state rooted at one directory."""
+
+    def __init__(self, root: Path, probe: ProbeSubtitles) -> None:
+        """Store the root directory and probe callable.
+
+        :param root: The directory to browse.
+        :param probe: The async callable that discovers a video's subtitle tracks.
+        """
+        self.root = root
+        self._resolved_root = root.resolve()
+        self._probe = probe
+        self._listings: dict[Path, DirectoryListing] = {}
+        self._outcomes: dict[Path, ProbeOutcome] = {}
+        self._probe_locks: dict[Path, anyio.Lock] = {}
+
+    def display_path(self, path: Path) -> Path:
+        """Return *path* in the same relative or absolute form as the root.
+
+        :param path: The path to convert.
+        :returns: The path expressed relative to the user-facing root.
+        """
+        resolved = path.resolve()
+        try:
+            relative = resolved.relative_to(self._resolved_root)
+        except ValueError:
+            return resolved
+        return self.root / relative
+
+    def list_directory(self, directory: Path) -> DirectoryListing:
+        """Return filtered direct children of *directory* in tree order.
+
+        :param directory: The directory to list.
+        :returns: Its non-hidden subdirectories and supported video files.
+        """
+        resolved = directory.resolve()
+        if (cached := self._listings.get(resolved)) is not None:
+            return cached
+        directories: list[Path] = []
+        videos: list[Path] = []
+        try:
+            entries = list(resolved.iterdir())
+        except OSError:
+            entries = []
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            try:
+                is_dir = entry.is_dir()
+                is_file = entry.is_file()
+            except OSError:
+                continue
+            if is_dir:
+                directories.append(entry)
+            elif is_file and entry.suffix.lower() in VIDEO_EXTENSIONS:
+                videos.append(entry)
+        directories.sort(key=_name_key)
+        videos.sort(key=_name_key)
+        listing = DirectoryListing(
+            directories=tuple(self.display_path(path) for path in directories),
+            videos=tuple(self.display_path(path) for path in videos),
+        )
+        self._listings[resolved] = listing
+        return listing
+
+    def outcome(self, path: Path) -> ProbeOutcome | None:
+        """Return the cached probe outcome for *path*, if any.
+
+        :param path: The video path to look up.
+        :returns: Its outcome, or ``None`` if it has not been probed yet.
+        """
+        return self._outcomes.get(path.resolve())
+
+    async def probe_video(self, path: Path) -> ProbeOutcome:
+        """Probe *path* once and return its cached outcome.
+
+        :param path: The video path to probe.
+        :returns: The video state or probe failure for *path*.
+        """
+        resolved = await anyio.to_thread.run_sync(path.resolve)
+        if (outcome := self._outcomes.get(resolved)) is not None:
+            return outcome
+        if resolved not in self._probe_locks:
+            self._probe_locks[resolved] = anyio.Lock()
+        async with self._probe_locks[resolved]:
+            if (outcome := self._outcomes.get(resolved)) is not None:
+                return outcome
+            display = self.display_path(resolved)
+            try:
+                tracks = await self._probe(display)
+            except AppError as exc:
+                outcome = ProbeFailure(str(exc))
+            else:
+                entries = tuple(TrackEntry(track=track, checked=True) for track in tracks)
+                outcome = VideoState(display, entries, entries)
+            self._outcomes[resolved] = outcome
+            return outcome
+
+    def commit(self, path: Path, entries: Sequence[TrackEntry]) -> VideoState:
+        """Commit *entries* for the video at *path* and return its updated state.
+
+        :param path: The video path to commit.
+        :param entries: The ordered track entries to commit.
+        :returns: The updated video state.
+        :raises KeyError: If *path* has no probed video state.
+        :raises TrackMismatchError:
+            If *entries* does not contain exactly the same tracks as the original state.
+        """
+        resolved = path.resolve()
+        outcome = self._outcomes.get(resolved)
+        if not isinstance(outcome, VideoState):
+            raise KeyError(resolved)
+        updated = outcome.with_committed(entries)
+        self._outcomes[resolved] = updated
+        return updated
+
+    @property
+    def has_changes(self) -> bool:
+        """Whether any probed video's committed state differs from its original.
+
+        :returns: ``True`` if at least one video has changed, otherwise ``False``.
+        """
+        return any(
+            isinstance(outcome, VideoState) and outcome.changed
+            for outcome in self._outcomes.values()
+        )
+
+    def save_summary(self, output_dir: Path = OUTPUT_DIR) -> str:
+        """Return the text that would be saved, without performing any I/O.
+
+        :param output_dir: The directory where saved videos would be written.
+        :returns: The human-readable save summary for changed videos.
+        """
+        changed: list[tuple[Path, VideoState]] = []
+        for resolved, outcome in self._outcomes.items():
+            if not isinstance(outcome, VideoState) or not outcome.changed:
+                continue
+            changed.append((resolved.relative_to(self._resolved_root), outcome))
+        changed.sort(key=lambda item: _tree_order_key(item[0]))
+        lines: list[str] = []
+        for relative, video in changed:
+            destination = output_dir / relative
+            lines.append(f"{video.path} -> {destination}")
+            kept = [entry.track for entry in video.committed if entry.checked]
+            dropped = [entry.track for entry in video.committed if not entry.checked]
+            lines.append("  subtitles (in order):")
+            if kept:
+                lines.extend(f"    {track_label(track)}" for track in kept)
+            else:
+                lines.append("    (none)")
+            if dropped:
+                lines.append("  dropped:")
+                lines.extend(f"    {track_label(track)}" for track in dropped)
+        return "\n".join(lines)
+
+
+def _name_key(path: Path) -> tuple[str, str]:
+    """Return a case-insensitive name sort key.
+
+    :param path: The path whose name should be sorted.
+    :returns: A comparable key for the filename.
+    """
+    return (path.name.lower(), path.name)
+
+
+def _tree_order_key(relative: Path) -> tuple[tuple[int, str, str], ...]:
+    """Return a sort key for tree preorder with directories before files.
+
+    :param relative: The path relative to the browser root.
+    :returns: A comparable key matching depth-first tree display order.
+    """
+    parts = relative.parts
+    directories = tuple((0, part.lower(), part) for part in parts[:-1])
+    filename = parts[-1]
+    return (*directories, (1, filename.lower(), filename))
+
+
+def track_label(track: Track) -> str:
+    """Return the display label used in lists and the save summary.
+
+    :param track: The track to describe.
+    :returns: The formatted track label.
+    """
+    codec = track.codec_name or "?"
+    language = track.language_code or "und"
+    title = track.title_text or ""
+    label = f"[{track.index}] {codec} {language}"
+    if title:
+        label += f" — {title}"
+    return label
+
+
+def video_prompt(video: VideoState) -> str:
+    """Return the label for a probed video row.
+
+    :param video: The video state to describe.
+    :returns: The display prompt for the video row.
+    """
+    count = len(video.original)
+    if count == 0:
+        text = f"{video.label}  (no subtitle tracks)"
+    else:
+        noun = "track" if count == 1 else "tracks"
+        text = f"{video.label}  ({count} {noun})"
+    if video.changed:
+        text += " *"
+    return text
+
+
+def video_row_prompt(path: Path, outcome: ProbeOutcome | None) -> str:
+    """Return the label for a video row in any probe state.
+
+    :param path: The video path to display.
+    :param outcome: Its cached probe outcome, if any.
+    :returns: The display prompt for the video row.
+    """
+    if isinstance(outcome, VideoState):
+        return video_prompt(outcome)
+    if isinstance(outcome, ProbeFailure):
+        return f"{path.name}  (probe failed)"
+    return f"{path.name}  (probing…)"

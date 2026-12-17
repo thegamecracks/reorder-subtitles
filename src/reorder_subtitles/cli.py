@@ -1,12 +1,11 @@
-"""Interactively reorder and toggle subtitle tracks in a flat folder of videos.
+"""Interactively reorder and toggle subtitle tracks in a folder of videos.
 
 Usage:
     uv run reorder-subtitles [DIRECTORY]
 
-DIRECTORY defaults to the current directory. Only regular files directly inside
-it with a ``.mkv``, ``.mp4``, or ``.webm`` extension (case-insensitive) are
-scanned; subdirectories are not traversed. Subtitle tracks are discovered with
-``ffprobe`` (installed alongside ``ffmpeg``).
+DIRECTORY defaults to the current directory. Supported video files
+(``.mkv``, ``.mp4``, or ``.webm``, case-insensitive) are discovered with
+``ffprobe`` (installed alongside ``ffmpeg``) as directories are browsed.
 
 Behaviour:
 - The first SelectionList shows every video, sorted by filename. Videos without
@@ -39,59 +38,64 @@ from pathlib import Path
 
 import anyio
 
-from ._core import VideoCollection, load_videos
-from ._errors import AppError
-from ._process import CommandRunner, run_command
+from ._browser import VideoBrowser
+from ._errors import AppError, InvalidDirectoryError
+from ._ffprobe import ensure_ffprobe, probe_subtitles
 from .tui import ReorderSubtitlesApp
 
 
-async def run_tui(videos: VideoCollection) -> str | None:
-    """Run the Textual app and return its planned output.
+async def run_tui(directory: Path) -> str | None:
+    """Run the Textual app for *directory* and return its planned output.
 
-    :param videos: The video states to edit in the app.
+    :param directory: The root directory to browse.
     :returns:
         The planned save summary, or ``None`` if the user discarded or cancelled.
     """
-    return await ReorderSubtitlesApp(videos).run_async()
+    browser = VideoBrowser(directory, probe_subtitles)
+    listing = browser.list_directory(directory)
+    for path in listing.videos:
+        await browser.probe_video(path)
+    return await ReorderSubtitlesApp(browser).run_async()
 
 
 async def main(
     argv: Sequence[str] | None = None,
     *,
-    ffprobe_runner: CommandRunner = run_command,
-    run_app: Callable[[VideoCollection], Awaitable[str | None]] = run_tui,
+    run_app: Callable[[Path], Awaitable[str | None]] = run_tui,
 ) -> int:
-    """Parse arguments, probe videos, and run the TUI.
+    """Parse arguments, validate the directory, and run the TUI.
 
     :param argv:
         The command-line arguments to parse, or ``None`` to use ``sys.argv``.
-    :param ffprobe_runner: The callable used to execute ffprobe commands.
-    :param run_app: The callable that runs the TUI for the loaded videos.
+    :param run_app: The callable that runs the TUI for the root directory.
     :returns: The process exit status code.
     """
     parser = argparse.ArgumentParser(
-        description="Reorder and toggle subtitle tracks in a flat video folder.",
+        description="Reorder and toggle subtitle tracks in a folder of videos.",
     )
     parser.add_argument(
         "directory",
         nargs="?",
         default=Path(),
         type=Path,
-        help="folder containing video files (default: current directory)",
+        help="folder to browse for video files (default: current directory)",
     )
     args = parser.parse_args(argv)
 
     try:
-        videos = await load_videos(args.directory, runner=ffprobe_runner)
+        if not args.directory.is_dir():
+            raise InvalidDirectoryError(args.directory)
+        ensure_ffprobe()
     except AppError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    if not videos:
-        print(f"No video files found in {args.directory}", file=sys.stderr)
-        return 2
+    try:
+        result = await run_app(args.directory)
+    except AppError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
-    result = await run_app(videos)
     if result:
         print(result)
     return 0

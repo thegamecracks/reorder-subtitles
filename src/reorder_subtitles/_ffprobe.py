@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ._errors import FFprobeError, FFprobeInvalidDataError
+from ._errors import ExecutableNotFoundError, FFprobeError, FFprobeInvalidDataError
 from ._process import CommandRunner, run_command
+
+
+def ensure_ffprobe() -> None:
+    """Raise if ffprobe is not available on PATH.
+
+    :raises ExecutableNotFoundError: If ffprobe is not found on PATH.
+    """
+    if shutil.which("ffprobe") is None:
+        raise ExecutableNotFoundError("ffprobe")
 
 
 @dataclass(frozen=True)

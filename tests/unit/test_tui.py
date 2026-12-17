@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from functools import partial
 from pathlib import Path
 
 import anyio
@@ -10,10 +12,10 @@ import pytest
 from textual.pilot import Pilot
 
 from reorder_subtitles import _process
-from reorder_subtitles._core import VideoCollection
+from reorder_subtitles._browser import VideoBrowser
 from reorder_subtitles._ffmpeg import extract_subtitle_text
+from reorder_subtitles._ffprobe import probe_subtitles
 from reorder_subtitles._process import CommandResult, CommandRunner
-from reorder_subtitles.cli import main
 from reorder_subtitles.tui import (
     ConfirmScreen,
     ReorderSubtitlesApp,
@@ -26,22 +28,16 @@ from tests.conftest import Workspace
 pytestmark = pytest.mark.unit
 
 
-async def _load_videos(workspace: Workspace) -> VideoCollection:
-    """Load videos through the CLI seam so fixtures use real temp files."""
-    captured: list[VideoCollection] = []
-
-    async def run_app(videos: VideoCollection) -> str | None:
-        """Capture the loaded video collection and produce no output."""
-        captured.append(videos)
-        return None
-
-    code = await main(
-        [str(workspace.root)],
-        ffprobe_runner=workspace.runner,
-        run_app=run_app,
+async def _load_browser(workspace: Workspace) -> VideoBrowser:
+    """Build a browser with fake probing over real temp files."""
+    browser = VideoBrowser(
+        workspace.root,
+        partial(probe_subtitles, runner=workspace.runner),
     )
-    assert code == 0
-    return captured[0]
+    listing = browser.list_directory(browser.root)
+    for path in listing.videos:
+        await browser.probe_video(path)
+    return browser
 
 
 async def _empty_extractor(_path: Path, _stream_index: int) -> str:
@@ -143,7 +139,7 @@ def _ffmpeg_extractor(
 
 
 async def _run(
-    videos: VideoCollection,
+    browser: VideoBrowser,
     scenario: Callable[[ReorderSubtitlesApp, Pilot], Awaitable[None]],
     *,
     extractor: Callable[[Path, int], Awaitable[str]] | None = _empty_extractor,
@@ -151,10 +147,10 @@ async def _run(
 ) -> ReorderSubtitlesApp:
     """Run the TUI with *scenario* under a test pilot and return the app."""
     if extractor is None:
-        app = ReorderSubtitlesApp(videos, preview_debounce=preview_debounce)
+        app = ReorderSubtitlesApp(browser, preview_debounce=preview_debounce)
     else:
         app = ReorderSubtitlesApp(
-            videos,
+            browser,
             extractor=extractor,
             preview_debounce=preview_debounce,
         )
@@ -217,8 +213,8 @@ async def test_startup_focuses_video_list_and_space_is_a_noop(
             "c.mkv  (1 track)",
         ]
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_opening_video_shows_tracks_labels_and_focus(
@@ -247,8 +243,8 @@ async def test_opening_video_shows_tracks_labels_and_focus(
             "[3] ass jpn",
         ]
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
@@ -274,8 +270,8 @@ async def test_opening_video_shows_read_only_preview_and_keeps_list_focus(
         assert app.query_one(SubtitleList).has_focus
         assert preview.border_title == "[1] subrip eng — English"
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_preview_title_follows_keyboard_and_mouse_highlight(
@@ -306,8 +302,8 @@ async def test_preview_title_follows_keyboard_and_mouse_highlight(
         assert len(app.query(SubtitleList)) == 0
         assert preview.border_title == "Subtitle preview"
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_preview_shows_raw_srt_for_highlighted_track(
@@ -341,8 +337,8 @@ async def test_preview_shows_raw_srt_for_highlighted_track(
         assert preview.border_title == "[2] subrip eng — Japanese"
         assert preview.text == second
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=workspace.extractor)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=workspace.extractor)
 
 
 async def test_preview_caches_successes_and_failures(workspace: Workspace) -> None:
@@ -386,8 +382,8 @@ async def test_preview_caches_successes_and_failures(workspace: Workspace) -> No
         await pilot.pause()
         assert preview.text == first
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=workspace.extractor)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == [
         (movie, 1),
         (movie, 2),
@@ -408,8 +404,8 @@ async def test_preview_shows_placeholder_for_empty_subtitle_text(
 
         assert app.query_one(SubtitlePreview).text == "(no subtitle text)"
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=workspace.extractor)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=workspace.extractor)
 
 
 async def test_preview_debounces_highlight_changes(workspace: Workspace) -> None:
@@ -436,16 +432,16 @@ async def test_preview_debounces_highlight_changes(workspace: Workspace) -> None
         assert preview.border_title == "[2] subrip eng — Japanese"
         assert workspace.extraction_requests == []
 
-        await pilot.pause(0.1)
+        await pilot.pause(0.3)
 
         assert preview.text == "second"
         assert workspace.extraction_requests == [(movie, 2)]
 
     await _run(
-        await _load_videos(workspace),
+        await _load_browser(workspace),
         scenario,
         extractor=workspace.extractor,
-        preview_debounce=0.05,
+        preview_debounce=0.2,
     )
 
 
@@ -481,7 +477,7 @@ async def test_cached_preview_shows_immediately_without_debounce(
         assert workspace.extraction_requests == [(movie, 1)]
 
     await _run(
-        await _load_videos(workspace),
+        await _load_browser(workspace),
         scenario,
         extractor=workspace.extractor,
         preview_debounce=0.05,
@@ -518,8 +514,8 @@ async def test_preview_cancels_stale_load_and_ignores_late_result(
         assert preview.text == "second"
         assert preview.border_title == "[2] subrip eng — Japanese"
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=workspace.extractor)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == [(movie, 1), (movie, 2)]
 
 
@@ -556,8 +552,8 @@ async def test_preview_worker_survives_unexpected_extractor_error(
         assert preview.text == "second"
         assert preview.border_title == "[2] subrip eng — Japanese"
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=extractor)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=extractor)
 
 
 async def test_closing_editor_clears_preview_and_cancels_load(
@@ -581,8 +577,8 @@ async def test_closing_editor_clears_preview_and_cancels_load(
         await pilot.pause(0.08)
         assert preview.text == ""
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=workspace.extractor)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=workspace.extractor)
 
 
 async def test_preview_reports_bitmap_tracks_without_extracting(
@@ -603,8 +599,8 @@ async def test_preview_reports_bitmap_tracks_without_extracting(
             "Preview unavailable: bitmap subtitles cannot be previewed"
         )
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=workspace.extractor)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=workspace.extractor)
     assert workspace.extraction_requests == []
 
 
@@ -628,8 +624,8 @@ async def test_ffmpeg_extracts_mapped_stream_and_shows_raw_srt(
 
         assert app.query_one(SubtitlePreview).text == raw
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=_ffmpeg_extractor(runner))
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=_ffmpeg_extractor(runner))
     assert commands == [
         (
             "ffmpeg",
@@ -670,8 +666,8 @@ async def test_ffmpeg_failure_shows_concise_unavailable_message(
             "Preview unavailable: ffmpeg exited with status 2: Invalid data"
         )
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=_ffmpeg_extractor(runner))
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=_ffmpeg_extractor(runner))
 
 
 async def test_missing_ffmpeg_shows_unavailable_message(
@@ -699,8 +695,8 @@ async def test_missing_ffmpeg_shows_unavailable_message(
             "Preview unavailable: ffmpeg is required but was not found on PATH"
         )
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=None)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=None)
 
 
 async def test_cancelling_preview_terminates_ffmpeg_process(
@@ -732,8 +728,8 @@ async def test_cancelling_preview_terminates_ffmpeg_process(
         assert first.kill_calls == 0
         assert app.query_one(SubtitlePreview).text == "second"
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=None)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=None)
 
 
 async def test_app_exit_waits_for_inflight_ffmpeg_cleanup(
@@ -753,8 +749,8 @@ async def test_app_exit_waits_for_inflight_ffmpeg_cleanup(
         assert app.query_one(SubtitlePreview).text == "Loading subtitles…"
         await pilot.press("ctrl+c")
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=None)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=None)
     assert process.terminate_calls == 1
     assert process.kill_calls == 1
 
@@ -780,8 +776,8 @@ async def test_cancelling_preview_kills_ffmpeg_after_grace_period(
         assert process.kill_calls == 1
         assert app.query_one(SubtitlePreview).text == ""
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario, extractor=None)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario, extractor=None)
 
 
 async def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
@@ -811,8 +807,187 @@ async def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
         assert len(app.query(SubtitleList)) == 0
         assert app.query_one("#video-list", VideoList).has_focus
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_probe_failure_marks_row_and_notifies_on_enter(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed probe shows a failure label and reports the error on Enter."""
+    movie = workspace.video("bad.mkv", returncode=1, stderr="Invalid data found\n")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Check the failure label, notification, and closed editor."""
+        notifications: list[tuple[str, str]] = []
+
+        def record(
+            message: str,
+            *,
+            severity: str = "information",
+            **_: object,
+        ) -> None:
+            """Record notification calls."""
+            notifications.append((message, severity))
+
+        monkeypatch.setattr(app, "notify", record)
+        assert _video_prompts(app) == ["bad.mkv  (probe failed)"]
+
+        await pilot.press("enter")
+
+        assert notifications == [
+            (
+                f"bad.mkv could not be probed: ffprobe failed for {movie}: Invalid data found",
+                "error",
+            ),
+        ]
+        assert len(app.query(SubtitleList)) == 0
+        assert app.query_one("#video-list", VideoList).has_focus
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_probe_failure_for_missing_ffprobe_notifies(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An executable failure after preflight becomes a per-row probe failure."""
+    workspace.video("movie.mkv")
+    workspace.missing_ffprobe = True
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Check the failure label and notification."""
+        notifications: list[tuple[str, str]] = []
+
+        def record(
+            message: str,
+            *,
+            severity: str = "information",
+            **_: object,
+        ) -> None:
+            """Record notification calls."""
+            notifications.append((message, severity))
+
+        monkeypatch.setattr(app, "notify", record)
+        assert _video_prompts(app) == ["movie.mkv  (probe failed)"]
+
+        await pilot.press("enter")
+
+        assert notifications == [
+            (
+                "movie.mkv could not be probed: ffprobe is required but was not found on PATH",
+                "error",
+            ),
+        ]
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "fragments"),
+    [
+        pytest.param(
+            "not json",
+            ("1 validation error for FFprobePayload", "Invalid JSON"),
+            id="invalid-json",
+        ),
+        pytest.param(
+            "[]",
+            ("1 validation error for FFprobePayload", "Input should be an object"),
+            id="non-object-payload",
+        ),
+        pytest.param(
+            json.dumps({"streams": None}),
+            ("streams", "Input should be a valid array"),
+            id="streams-null",
+        ),
+        pytest.param(
+            json.dumps({"streams": ["bad"]}),
+            ("streams.0", "Input should be an object"),
+            id="stream-not-object",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"codec_name": "subrip"}]}),
+            ("streams.0.index", "Field required"),
+            id="missing-index",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"index": "nope"}]}),
+            ("streams.0.index", "Input should be a valid integer"),
+            id="invalid-index",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"index": "3"}]}),
+            ("streams.0.index", "Input should be a valid integer"),
+            id="strict-index-string",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"index": 0, "codec_name": 5}]}),
+            ("streams.0.codec_name", "Input should be a valid string"),
+            id="strict-codec-name",
+        ),
+        pytest.param(
+            json.dumps({"streams": [{"index": 0, "tags": {"language": 5}}]}),
+            ("streams.0.tags.language", "Input should be a valid string"),
+            id="strict-tag-value",
+        ),
+    ],
+)
+async def test_malformed_ffprobe_output_becomes_probe_failure(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+    stdout: str,
+    fragments: tuple[str, ...],
+) -> None:
+    """Malformed ffprobe output is reported through the row's failure."""
+    movie = workspace.video("movie.mkv", stdout=stdout)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Enter on the failed row and inspect the notification."""
+        notifications: list[tuple[str, str]] = []
+
+        def record(
+            message: str,
+            *,
+            severity: str = "information",
+            **_: object,
+        ) -> None:
+            """Record notification calls."""
+            notifications.append((message, severity))
+
+        monkeypatch.setattr(app, "notify", record)
+        assert _video_prompts(app) == ["movie.mkv  (probe failed)"]
+
+        await pilot.press("enter")
+
+        assert len(notifications) == 1
+        message, severity = notifications[0]
+        assert severity == "error"
+        assert message.startswith(
+            f"movie.mkv could not be probed: ffprobe returned invalid data for {movie}: ",
+        )
+        for fragment in fragments:
+            assert fragment in message
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_empty_ffprobe_output_is_treated_as_no_tracks(
+    workspace: Workspace,
+) -> None:
+    """Empty ffprobe output produces a trackless video row."""
+    workspace.video("movie.mkv", stdout="")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Check the trackless prompt."""
+        assert _video_prompts(app) == ["movie.mkv  (no subtitle tracks)"]
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
@@ -851,8 +1026,8 @@ async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
         ]
         assert _selected_tracks(app) == [2]
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
@@ -883,8 +1058,8 @@ async def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
         ]
         assert _selected_tracks(app) == [1, 2]
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_reopening_after_commit_reverts_to_committed_state(
@@ -911,8 +1086,8 @@ async def test_reopening_after_commit_reverts_to_committed_state(
 
         assert _selected_tracks(app) == [2]
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_editing_back_to_original_clears_changed_mark(
@@ -937,8 +1112,8 @@ async def test_editing_back_to_original_clears_changed_mark(
 
         await pilot.press("escape")
 
-    videos = await _load_videos(workspace)
-    app = await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
     assert app.return_value is None
 
 
@@ -1004,8 +1179,8 @@ async def test_reorder_clamps_at_ends_and_follows_highlight(
         await pilot.press("ctrl+up")
         assert app.query_one(SubtitleList).highlighted == 0
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_ctrl_c_discards_open_editor_and_exits_without_changes(
@@ -1021,8 +1196,8 @@ async def test_ctrl_c_discards_open_editor_and_exits_without_changes(
         """Open the editor, edit without committing, and press Ctrl+C."""
         await pilot.press("enter", "space", "ctrl+c")
 
-    videos = await _load_videos(workspace)
-    app = await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
     assert app.return_value is None
 
 
@@ -1039,8 +1214,8 @@ async def test_ctrl_c_discards_open_editor_and_committed_changes(
 
         await pilot.press("down", "enter", "space", "ctrl+c")
 
-    videos = await _load_videos(workspace)
-    app = await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
     assert app.return_value is None
 
 
@@ -1069,8 +1244,8 @@ async def test_exit_with_changes_shows_modal_and_enter_saves(
 
         await pilot.press("enter")
 
-    videos = await _load_videos(workspace)
-    app = await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
     assert app.return_value == (
         f"{movie} -> reorder_subtitles_output/movie.mkv\n"
         "  subtitles (in order):\n"
@@ -1095,8 +1270,8 @@ async def test_save_summary_reports_none_kept_when_all_tracks_dropped(
         await pilot.press("enter", "space", "enter", "escape")
         await pilot.click("#save")
 
-    videos = await _load_videos(workspace)
-    app = await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
     assert app.return_value == (
         f"{movie} -> reorder_subtitles_output/movie.mkv\n"
         "  subtitles (in order):\n"
@@ -1135,8 +1310,8 @@ async def test_save_summary_lists_changed_videos_in_list_order(
         await pilot.press("escape")
         await pilot.click("#save")
 
-    videos = await _load_videos(workspace)
-    app = await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
     assert app.return_value == (
         f"{first} -> reorder_subtitles_output/a.mkv\n"
         "  subtitles (in order):\n"
@@ -1160,8 +1335,8 @@ async def test_discard_choice_returns_none(workspace: Workspace) -> None:
         await pilot.press("enter", "space", "enter", "escape")
         await pilot.click("#discard")
 
-    videos = await _load_videos(workspace)
-    app = await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
     assert app.return_value is None
 
 
@@ -1183,8 +1358,8 @@ async def test_cancel_choice_returns_to_app_and_focuses_video_list(
         assert app.query_one("#video-list", VideoList).has_focus
         assert _video_prompts(app) == ["movie.mkv  (1 track) *"]
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_modal_escape_cancels_without_exiting(
@@ -1204,8 +1379,8 @@ async def test_modal_escape_cancels_without_exiting(
         assert not isinstance(app.screen, ConfirmScreen)
         assert app.query_one("#video-list", VideoList).has_focus
 
-    videos = await _load_videos(workspace)
-    await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
 
 
 async def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> None:
@@ -1221,6 +1396,6 @@ async def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> No
 
         await pilot.press("ctrl+c")
 
-    videos = await _load_videos(workspace)
-    app = await _run(videos, scenario)
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
     assert app.return_value is None

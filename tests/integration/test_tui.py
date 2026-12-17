@@ -9,11 +9,12 @@ import anyio
 import pytest
 from textual.pilot import Pilot
 
-from reorder_subtitles._core import VideoCollection
-from reorder_subtitles.cli import main
+from reorder_subtitles._browser import VideoBrowser
+from reorder_subtitles._ffprobe import probe_subtitles
 from reorder_subtitles.tui import (
     ConfirmScreen,
     ReorderSubtitlesApp,
+    SubtitleList,
     SubtitlePreview,
 )
 from tests.integration.conftest import SampleVideos
@@ -24,18 +25,13 @@ SRT_HELLO = "1\n00:00:00,000 --> 00:00:01,000\nHello, world!\n\n"
 SRT_KONNICHIWA = "1\n00:00:00,000 --> 00:00:01,000\nこんにちは\n\n"
 
 
-async def _load_videos(directory: Path) -> VideoCollection:
-    """Load videos through the CLI seam with real ffprobe."""
-    captured: list[VideoCollection] = []
-
-    async def run_app(videos: VideoCollection) -> str | None:
-        """Capture the loaded video collection and produce no output."""
-        captured.append(videos)
-        return None
-
-    code = await main([str(directory)], run_app=run_app)
-    assert code == 0
-    return captured[0]
+async def _load_browser(directory: Path) -> VideoBrowser:
+    """Build a browser backed by real ffprobe and probe its root videos."""
+    browser = VideoBrowser(directory, probe_subtitles)
+    listing = browser.list_directory(directory)
+    for path in listing.videos:
+        await browser.probe_video(path)
+    return browser
 
 
 async def _wait_for_preview(
@@ -51,14 +47,100 @@ async def _wait_for_preview(
 
 
 async def _run(
-    videos: VideoCollection,
+    browser: VideoBrowser,
     scenario: Callable[[ReorderSubtitlesApp, Pilot], Awaitable[None]],
 ) -> ReorderSubtitlesApp:
     """Run the TUI with *scenario* under a test pilot and return the app."""
-    app = ReorderSubtitlesApp(videos, preview_debounce=0.0)
+    app = ReorderSubtitlesApp(browser, preview_debounce=0.0)
     async with app.run_test() as pilot:
         await scenario(app, pilot)
     return app
+
+
+async def _subtitle_prompts(app: ReorderSubtitlesApp) -> list[str]:
+    """Return the visible subtitle-list prompts."""
+    subtitle_list = app.query_one(SubtitleList)
+    return [str(option.prompt) for option in subtitle_list.options]
+
+
+@pytest.mark.parametrize(
+    ("sample", "expected_labels"),
+    [
+        pytest.param(
+            "multi_track.mkv",
+            ("[2] subrip eng — English", "[3] subrip jpn"),
+            id="mkv-multiple-subrip",
+        ),
+        pytest.param(
+            "mov_text.mp4",
+            ("[1] mov_text eng",),
+            id="mp4-mov-text",
+        ),
+        pytest.param(
+            "webvtt.webm",
+            ("[1] webvtt jpn — Japanese",),
+            id="webm-webvtt",
+        ),
+        pytest.param(
+            "bitmap.mkv",
+            ("[0] hdmv_pgs_subtitle eng — Bitmap",),
+            id="mkv-pgs-bitmap",
+        ),
+    ],
+)
+async def test_tui_probes_real_sample_tracks(
+    samples: SampleVideos,
+    tmp_path: Path,
+    sample: str,
+    expected_labels: tuple[str, ...],
+) -> None:
+    """Real ffprobe discovers the exact ordered subtitle track labels."""
+    staged = samples.copy(tmp_path, sample)
+    browser = await _load_browser(staged)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the video and inspect its subtitle labels."""
+        await pilot.press("enter")
+        await pilot.pause()
+        assert tuple(await _subtitle_prompts(app)) == expected_labels
+
+    await _run(browser, scenario)
+
+
+async def test_probe_failure_for_corrupt_video_is_nonfatal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A corrupt video fails per-row instead of blocking the app."""
+    corrupt = tmp_path / "corrupt.mkv"
+    corrupt.write_bytes(b"this is not a video\n")
+    browser = await _load_browser(tmp_path)
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Enter on the failed row and capture the notification."""
+        notifications: list[tuple[str, str]] = []
+
+        def record(
+            message: str,
+            *,
+            severity: str = "information",
+            **_: object,
+        ) -> None:
+            """Record notification calls."""
+            notifications.append((message, severity))
+
+        monkeypatch.setattr(app, "notify", record)
+        await pilot.press("enter")
+
+        assert len(notifications) == 1
+        message, severity = notifications[0]
+        assert severity == "error"
+        assert message.startswith(
+            f"corrupt.mkv could not be probed: ffprobe failed for {corrupt}: ",
+        )
+        assert len(app.query(SubtitleList)) == 0
+
+    await _run(browser, scenario)
 
 
 @pytest.mark.parametrize(
@@ -104,7 +186,7 @@ async def test_preview_extracts_raw_srt_with_real_ffmpeg(
 ) -> None:
     """Highlighting a textual track previews its exact extracted SRT text."""
     staged = samples.copy(tmp_path, sample)
-    videos = await _load_videos(staged)
+    browser = await _load_browser(staged)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the video, highlight the track, and check its preview."""
@@ -119,7 +201,7 @@ async def test_preview_extracts_raw_srt_with_real_ffmpeg(
         assert preview.border_title == expected_label
         assert preview.text == expected_text
 
-    await _run(videos, scenario)
+    await _run(browser, scenario)
 
 
 async def test_preview_reports_bitmap_track_unavailable(
@@ -128,7 +210,7 @@ async def test_preview_reports_bitmap_track_unavailable(
 ) -> None:
     """A real PGS track is reported unavailable instead of being extracted."""
     staged = samples.copy(tmp_path, "bitmap.mkv")
-    videos = await _load_videos(staged)
+    browser = await _load_browser(staged)
     expected = "Preview unavailable: bitmap subtitles cannot be previewed"
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
@@ -141,7 +223,7 @@ async def test_preview_reports_bitmap_track_unavailable(
         assert preview.border_title == "[0] hdmv_pgs_subtitle eng — Bitmap"
         assert preview.text == expected
 
-    await _run(videos, scenario)
+    await _run(browser, scenario)
 
 
 async def test_preview_reports_missing_ffmpeg_from_real_path(
@@ -151,7 +233,7 @@ async def test_preview_reports_missing_ffmpeg_from_real_path(
 ) -> None:
     """A missing real ffmpeg executable becomes an unavailable preview."""
     staged = samples.copy(tmp_path, "multi_track.mkv")
-    videos = await _load_videos(staged)
+    browser = await _load_browser(staged)
     empty_bin = tmp_path / "empty-bin"
     empty_bin.mkdir()
     monkeypatch.setenv("PATH", str(empty_bin))
@@ -166,7 +248,7 @@ async def test_preview_reports_missing_ffmpeg_from_real_path(
         preview = app.query_one(SubtitlePreview)
         assert preview.text == expected
 
-    await _run(videos, scenario)
+    await _run(browser, scenario)
 
 
 async def test_edit_reorder_commit_and_save_summary(
@@ -175,7 +257,7 @@ async def test_edit_reorder_commit_and_save_summary(
 ) -> None:
     """A pilot session edits real tracks and returns the exact save summary."""
     staged = samples.copy(tmp_path, "multi_track.mkv")
-    videos = await _load_videos(staged)
+    browser = await _load_browser(staged)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Preview, drop the first track, move the second up, commit, and save."""
@@ -193,7 +275,7 @@ async def test_edit_reorder_commit_and_save_summary(
         assert isinstance(app.screen, ConfirmScreen)
         await pilot.press("enter")
 
-    app = await _run(videos, scenario)
+    app = await _run(browser, scenario)
     assert app.return_value == (
         f"{staged / 'multi_track.mkv'} -> reorder_subtitles_output/multi_track.mkv\n"
         "  subtitles (in order):\n"
