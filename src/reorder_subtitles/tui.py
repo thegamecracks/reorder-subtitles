@@ -382,25 +382,24 @@ class SubtitleList(SelectionList[int]):
         self.post_message(SubtitleListCancelled())
 
 
-class ConfirmScreen(ModalScreen[Literal["save", "discard", "cancel"]]):
-    """Modal asking whether to save, discard, or cancel exiting."""
+class ConfirmScreen(ModalScreen[Literal["discard", "cancel"]]):
+    """Modal asking whether to discard unsaved changes when exiting."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "cancel", "Cancel", show=False),
     ]
 
     def compose(self) -> ComposeResult:
-        """Lay out the prompt and the three choices."""
+        """Lay out the prompt and the Discard/Cancel choices."""
         with Vertical(id="confirm-dialog"):
-            yield Label("Save the reordered subtitles?")
+            yield Label("Discard unsaved changes?")
             with Horizontal(id="confirm-buttons"):
-                yield Button("Save", variant="primary", id="save")
                 yield Button("Discard", variant="error", id="discard")
                 yield Button("Cancel", id="cancel")
 
     def on_mount(self) -> None:
-        """Focus Save so Enter confirms the default choice."""
-        self.query_one("#save", Button).focus()
+        """Focus Cancel so Enter safely keeps the app open."""
+        self.query_one("#cancel", Button).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Dismiss with the pressed button's id.
@@ -408,7 +407,7 @@ class ConfirmScreen(ModalScreen[Literal["save", "discard", "cancel"]]):
         :param event: The button pressed event.
         """
         button_id = event.button.id
-        if button_id in ("save", "discard", "cancel"):
+        if button_id in ("discard", "cancel"):
             self.dismiss(button_id)
 
     def action_cancel(self) -> None:
@@ -911,15 +910,13 @@ class ReorderSubtitlesApp(App[str | None]):
 
     def _handle_confirm(
         self,
-        result: Literal["save", "discard", "cancel"] | None,
+        result: Literal["discard", "cancel"] | None,
     ) -> None:
-        """Act on the modal choice.
+        """Act on the discard prompt choice.
 
         :param result: The selected modal action, or ``None`` if dismissed.
         """
-        if result == "save":
-            self.exit(self.browser.save_summary())
-        elif result == "discard":
+        if result == "discard":
             self.exit(None)
         else:
             self._video_tree().focus()

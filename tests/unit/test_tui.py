@@ -215,6 +215,11 @@ def _selected_tracks(app: ReorderSubtitlesApp) -> list[int]:
     return list(app.query_one(SubtitleList).selected)
 
 
+async def _save_from_changes_tab(pilot: Pilot) -> None:
+    """Open Changes, confirm Save, and acknowledge the success prompt."""
+    await pilot.press("ctrl+tab", "enter", "enter", "enter")
+
+
 async def test_startup_focuses_video_tree_and_space_is_a_noop(
     workspace: Workspace,
 ) -> None:
@@ -1258,41 +1263,35 @@ async def test_ctrl_c_discards_open_editor_and_committed_changes(
     assert app.return_value is None
 
 
-async def test_exit_with_changes_shows_modal_and_enter_saves(
+async def test_browse_escape_prompts_discard_with_cancel_focused(
     workspace: Workspace,
 ) -> None:
-    """Escape prompts, Save is focused, and Enter returns the save summary."""
-    movie = workspace.video(
+    """Escape with committed changes prompts Discard/Cancel and defaults to Cancel."""
+    workspace.video(
         "movie.mkv",
-        [
-            workspace.stream(1, title="English"),
-            workspace.stream(2, title="Japanese"),
-            workspace.stream(3, title="Spanish"),
-        ],
+        [workspace.stream(1, title="English"), workspace.stream(2, title="Japanese")],
     )
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Drop track 1, move it to the end, commit, exit, and save."""
-        await pilot.press("enter", "space", "ctrl+down", "ctrl+down", "enter")
+        """Commit a change, press Escape, and accept the default Cancel."""
+        await pilot.press("enter", "space", "enter")
 
         await pilot.press("escape")
 
         assert isinstance(app.screen, ConfirmScreen)
         assert app.focused is not None
-        assert app.focused.id == "save"
+        assert app.focused.id == "cancel"
+        assert not app.query("#save")
 
         await pilot.press("enter")
 
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert app.query_one("#video-tree", VideoTree).has_focus
+        assert _video_prompts(app) == ["movie.mkv  (2 tracks) *"]
+
     browser = await _load_browser(workspace)
     app = await _run(browser, scenario)
-    assert app.return_value == (
-        f"{movie} -> reorder_subtitles_output/movie.mkv\n"
-        "  subtitles (in order):\n"
-        "    [2] subrip eng — Japanese\n"
-        "    [3] subrip eng — Spanish\n"
-        "  dropped:\n"
-        "    [1] subrip eng — English"
-    )
+    assert app.return_value is None
 
 
 async def test_save_summary_reports_none_kept_when_all_tracks_dropped(
@@ -1305,9 +1304,9 @@ async def test_save_summary_reports_none_kept_when_all_tracks_dropped(
     )
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Drop the only track, commit, exit, and click Save."""
-        await pilot.press("enter", "space", "enter", "escape")
-        await pilot.click("#save")
+        """Drop the only track, commit, and save from Changes."""
+        await pilot.press("enter", "space", "enter")
+        await _save_from_changes_tab(pilot)
 
     browser = await _load_browser(workspace)
     app = await _run(browser, scenario)
@@ -1346,8 +1345,7 @@ async def test_save_summary_lists_changed_videos_in_list_order(
             "c.mkv  (1 track)",
         ]
 
-        await pilot.press("escape")
-        await pilot.click("#save")
+        await _save_from_changes_tab(pilot)
 
     browser = await _load_browser(workspace)
     app = await _run(browser, scenario)
@@ -1366,7 +1364,7 @@ async def test_save_summary_lists_changed_videos_in_list_order(
 
 
 async def test_discard_choice_returns_none(workspace: Workspace) -> None:
-    """Choosing Discard after Ctrl+C exits without a result."""
+    """Choosing Discard on browse exit exits without a result."""
     workspace.video("movie.mkv", [workspace.stream(1)])
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
@@ -1571,8 +1569,7 @@ async def test_save_summary_mirrors_relative_paths_in_tree_preorder(
                 await pilot.pause()
         await pilot.press("down", "enter", "space", "enter")
 
-        await pilot.press("escape")
-        await pilot.click("#save")
+        await _save_from_changes_tab(pilot)
 
     browser = await _load_browser(workspace)
     app = await _run(browser, scenario)

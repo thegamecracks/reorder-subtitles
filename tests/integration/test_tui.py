@@ -12,8 +12,9 @@ from textual.pilot import Pilot
 from reorder_subtitles._browser import VideoBrowser
 from reorder_subtitles._ffprobe import probe_subtitles
 from reorder_subtitles.tui import (
-    ConfirmScreen,
     ReorderSubtitlesApp,
+    SaveChangesScreen,
+    SavedScreen,
     SubtitleList,
     SubtitlePreview,
     VideoTree,
@@ -282,9 +283,11 @@ async def test_edit_reorder_commit_and_save_summary(
         await pilot.press("ctrl+up")
         await pilot.press("enter")
         await pilot.pause()
-        await pilot.press("escape")
+        await pilot.press("ctrl+tab", "enter")
 
-        assert isinstance(app.screen, ConfirmScreen)
+        assert isinstance(app.screen, SaveChangesScreen)
+        await pilot.press("enter")
+        assert isinstance(app.screen, SavedScreen)
         await pilot.press("enter")
 
     app = await _run(browser, scenario)
