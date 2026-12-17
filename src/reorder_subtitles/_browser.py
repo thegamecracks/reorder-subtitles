@@ -68,6 +68,16 @@ class VideoState:
 
 
 @dataclass(frozen=True)
+class ChangedVideo:
+    """A video whose committed state differs from its original state."""
+
+    path: Path
+    destination: Path
+    kept: tuple[Track, ...]
+    dropped: tuple[Track, ...]
+
+
+@dataclass(frozen=True)
 class ProbeFailure:
     """A video whose subtitle probe failed."""
 
@@ -212,11 +222,11 @@ class VideoBrowser:
             for outcome in self._outcomes.values()
         )
 
-    def save_summary(self, output_dir: Path = OUTPUT_DIR) -> str:
-        """Return the text that would be saved, without performing any I/O.
+    def changes(self, output_dir: Path = OUTPUT_DIR) -> tuple[ChangedVideo, ...]:
+        """Return changed videos in tree order with their kept and dropped tracks.
 
         :param output_dir: The directory where saved videos would be written.
-        :returns: The human-readable save summary for changed videos.
+        :returns: The changed videos in tree preorder.
         """
         changed: list[tuple[Path, VideoState]] = []
         for resolved, outcome in self._outcomes.items():
@@ -224,20 +234,33 @@ class VideoBrowser:
                 continue
             changed.append((resolved.relative_to(self._resolved_root), outcome))
         changed.sort(key=lambda item: _tree_order_key(item[0]))
+        return tuple(
+            ChangedVideo(
+                path=video.path,
+                destination=output_dir / relative,
+                kept=tuple(entry.track for entry in video.committed if entry.checked),
+                dropped=tuple(entry.track for entry in video.committed if not entry.checked),
+            )
+            for relative, video in changed
+        )
+
+    def save_summary(self, output_dir: Path = OUTPUT_DIR) -> str:
+        """Return the text that would be saved, without performing any I/O.
+
+        :param output_dir: The directory where saved videos would be written.
+        :returns: The human-readable save summary for changed videos.
+        """
         lines: list[str] = []
-        for relative, video in changed:
-            destination = output_dir / relative
-            lines.append(f"{video.path} -> {destination}")
-            kept = [entry.track for entry in video.committed if entry.checked]
-            dropped = [entry.track for entry in video.committed if not entry.checked]
+        for change in self.changes(output_dir):
+            lines.append(f"{change.path} -> {change.destination}")
             lines.append("  subtitles (in order):")
-            if kept:
-                lines.extend(f"    {track_label(track)}" for track in kept)
+            if change.kept:
+                lines.extend(f"    {track_label(track)}" for track in change.kept)
             else:
                 lines.append("    (none)")
-            if dropped:
+            if change.dropped:
                 lines.append("  dropped:")
-                lines.extend(f"    {track_label(track)}" for track in dropped)
+                lines.extend(f"    {track_label(track)}" for track in change.dropped)
         return "\n".join(lines)
 
 
