@@ -7,6 +7,10 @@
 - ty: https://docs.astral.sh/ty/llms.txt
 - uv: https://docs.astral.sh/uv/llms.txt
 
+For slow tests, start with `uv run pytest --durations` and profile a single test with
+`uv run pyinstrument -m pytest ...` (default renderer) or time individual pilot steps; avoid
+`--show-all` and full pstats dumps.
+
 ## Python libraries
 
 - AnyIO: https://anyio.readthedocs.io/en/stable/index.html
