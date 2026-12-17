@@ -11,6 +11,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
+from textual.reactive import Reactive
 from textual.screen import ModalScreen
 from textual.strip import Strip
 from textual.widgets import Button, Footer, Label, SelectionList, TextArea
@@ -314,6 +315,8 @@ class ConfirmScreen(ModalScreen[Literal["save", "discard", "cancel"]]):
 
 class ReorderSubtitlesApp(App[str | None]):
     """TUI for reordering and toggling subtitle tracks."""
+
+    theme: Reactive[str] = Reactive("ansi-dark")
 
     CSS = """
     #main-content {
