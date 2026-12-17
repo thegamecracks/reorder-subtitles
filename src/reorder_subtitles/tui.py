@@ -32,6 +32,7 @@ from textual.widgets.selection_list import Selection
 from textual.worker import Worker, WorkerCancelled
 
 from ._browser import (
+    OUTPUT_DIR,
     ProbeFailure,
     ProbeOutcome,
     VideoBrowser,
@@ -247,8 +248,17 @@ class SubtitlePreview(TextArea):
         self.load_text(f"Preview unavailable: {reason}")
 
 
+class SaveRequested(Message):
+    """Posted when Enter or Ctrl+S requests saving the committed changes."""
+
+
 class ChangesView(TextArea):
     """Read-only, scrollable view of the committed changes."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("enter", "request_save", "Save"),
+        Binding("ctrl+s", "request_save", "Save", show=False),
+    ]
 
     def __init__(self) -> None:
         """Create an empty changes view."""
@@ -267,6 +277,10 @@ class ChangesView(TextArea):
         :param text: The formatted changes, or an empty string when unchanged.
         """
         self.load_text(text or "No changes yet")
+
+    def action_request_save(self) -> None:
+        """Tell the app to prompt for saving the committed changes."""
+        self.post_message(SaveRequested())
 
 
 class SubtitleList(SelectionList[int]):
@@ -402,6 +416,70 @@ class ConfirmScreen(ModalScreen[Literal["save", "discard", "cancel"]]):
         self.dismiss("cancel")
 
 
+class SaveChangesScreen(ModalScreen[Literal["save", "cancel"]]):
+    """Modal asking whether to save the committed changes."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "cancel", "Cancel", show=False),
+    ]
+
+    def compose(self) -> ComposeResult:
+        """Lay out the prompt and the Save/Cancel choices."""
+        with Vertical(id="save-dialog"):
+            yield Label("Save the reordered subtitles?")
+            with Horizontal(id="save-buttons"):
+                yield Button("Save", variant="primary", id="save")
+                yield Button("Cancel", id="cancel")
+
+    def on_mount(self) -> None:
+        """Focus Save so Enter confirms the default choice."""
+        self.query_one("#save", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Dismiss with the pressed button's id.
+
+        :param event: The button pressed event.
+        """
+        button_id = event.button.id
+        if button_id in ("save", "cancel"):
+            self.dismiss(button_id)
+
+    def action_cancel(self) -> None:
+        """Dismiss as Cancel."""
+        self.dismiss("cancel")
+
+
+class SavedScreen(ModalScreen[None]):
+    """Modal confirming that the planned output was saved."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "ok", "OK", show=False),
+    ]
+
+    def compose(self) -> ComposeResult:
+        """Show the saved message and an OK button."""
+        with Vertical(id="saved-dialog"):
+            yield Label(f"Successfully saved to {OUTPUT_DIR}!")
+            with Horizontal(id="saved-buttons"):
+                yield Button("OK", variant="primary", id="ok")
+
+    def on_mount(self) -> None:
+        """Focus OK so Enter dismisses the prompt."""
+        self.query_one("#ok", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Dismiss when OK is pressed.
+
+        :param event: The button pressed event.
+        """
+        if event.button.id == "ok":
+            self.dismiss(None)
+
+    def action_ok(self) -> None:
+        """Dismiss the prompt."""
+        self.dismiss(None)
+
+
 class ReorderSubtitlesApp(App[str | None]):
     """TUI for reordering and toggling subtitle tracks."""
 
@@ -479,6 +557,23 @@ class ReorderSubtitlesApp(App[str | None]):
     }
 
     #confirm-buttons Button {
+        margin: 0 1;
+    }
+
+    #save-dialog, #saved-dialog {
+        width: auto;
+        height: auto;
+        padding: 1 2;
+        border: round $accent;
+        background: $surface;
+    }
+
+    #save-buttons, #saved-buttons {
+        height: auto;
+        margin-top: 1;
+    }
+
+    #save-buttons Button, #saved-buttons Button {
         margin: 0 1;
     }
     """
@@ -751,6 +846,33 @@ class ReorderSubtitlesApp(App[str | None]):
         """
         await self._close_editor()
         self._video_tree().focus()
+
+    def on_save_requested(self, _event: SaveRequested) -> None:
+        """Prompt to save the committed changes, or notify when none exist.
+
+        :param _event: The save requested message.
+        """
+        if not self.browser.has_changes:
+            self.notify("No changes to save")
+            return
+        self.push_screen(SaveChangesScreen(), self._handle_save_confirm)
+
+    def _handle_save_confirm(self, result: Literal["save", "cancel"] | None) -> None:
+        """Open the success prompt on Save or refocus Changes on Cancel.
+
+        :param result: The selected modal action, or ``None`` if dismissed.
+        """
+        if result == "save":
+            self.push_screen(SavedScreen(), self._handle_saved)
+        else:
+            self._changes_view().focus()
+
+    def _handle_saved(self, _result: None) -> None:
+        """Exit with the save summary after acknowledging the success prompt.
+
+        :param _result: The dismissed modal result.
+        """
+        self.exit(self.browser.save_summary())
 
     async def on_unmount(self) -> None:
         """Cancel in-flight preview and probe work and wait for cleanup."""

@@ -10,7 +10,7 @@ from pathlib import Path
 import anyio
 import pytest
 from textual.pilot import Pilot
-from textual.widgets import TabbedContent
+from textual.widgets import Label, TabbedContent
 
 from reorder_subtitles import _process
 from reorder_subtitles._browser import VideoBrowser
@@ -21,6 +21,8 @@ from reorder_subtitles.tui import (
     ChangesView,
     ConfirmScreen,
     ReorderSubtitlesApp,
+    SaveChangesScreen,
+    SavedScreen,
     SubtitleList,
     SubtitlePreview,
     VideoTree,
@@ -1670,6 +1672,115 @@ async def test_changes_tab_switching_preserves_open_draft_and_escape_returns(
         assert app.query_one("#tabs", TabbedContent).active == "browse-tab"
         assert subtitle_list.has_focus
         assert _selected_tracks(app) == [2]
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+@pytest.mark.parametrize("save_key", ["enter", "ctrl+s"])
+@pytest.mark.parametrize("dismiss", ["enter", "escape", "click"])
+async def test_changes_tab_save_flow_shows_success_prompt_then_exits(
+    workspace: Workspace,
+    save_key: str,
+    dismiss: str,
+) -> None:
+    """Enter or Ctrl+S saves from Changes, shows the OK prompt, then exits."""
+    movie = workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+            workspace.stream(3, title="Spanish"),
+        ],
+    )
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Drop track 1, move it to the end, commit, and save from Changes."""
+        await pilot.press("enter", "space", "ctrl+down", "ctrl+down", "enter")
+        await pilot.press("ctrl+tab")
+
+        await pilot.press(save_key)
+        assert isinstance(app.screen, SaveChangesScreen)
+        assert app.focused is not None
+        assert app.focused.id == "save"
+
+        await pilot.press("enter")
+        assert isinstance(app.screen, SavedScreen)
+        message = app.screen.query_one(Label)
+        assert str(message.render()) == ("Successfully saved to reorder_subtitles_output!")
+
+        if dismiss == "click":
+            await pilot.click("#ok")
+        else:
+            await pilot.press(dismiss)
+
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
+    assert app.return_value == (
+        f"{movie} -> reorder_subtitles_output/movie.mkv\n"
+        "  subtitles (in order):\n"
+        "    [2] subrip eng — Japanese\n"
+        "    [3] subrip eng — Spanish\n"
+        "  dropped:\n"
+        "    [1] subrip eng — English"
+    )
+
+
+async def test_changes_tab_save_cancel_returns_focus_to_changes(
+    workspace: Workspace,
+) -> None:
+    """Cancelling the save prompt keeps the app open on the Changes tab."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Make a change, open the save prompt on Changes, and cancel."""
+        await pilot.press("enter", "space", "enter", "ctrl+tab")
+        await pilot.press("enter")
+        assert isinstance(app.screen, SaveChangesScreen)
+
+        await pilot.press("escape")
+
+        assert not isinstance(app.screen, SaveChangesScreen)
+        assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
+        assert app.query_one(ChangesView).has_focus
+
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
+    assert app.return_value is None
+
+
+async def test_changes_tab_save_with_no_changes_notifies_instead_of_prompting(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Enter and Ctrl+S notify when there are no committed changes."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Press both save keys on an empty Changes tab."""
+        notifications: list[tuple[str, str]] = []
+
+        def record(
+            message: str,
+            *,
+            severity: str = "information",
+            **_: object,
+        ) -> None:
+            """Record notification calls."""
+            notifications.append((message, severity))
+
+        monkeypatch.setattr(app, "notify", record)
+        await pilot.press("ctrl+tab")
+
+        await pilot.press("enter")
+        await pilot.press("ctrl+s")
+
+        assert notifications == [
+            ("No changes to save", "information"),
+            ("No changes to save", "information"),
+        ]
+        assert not isinstance(app.screen, SaveChangesScreen)
+        assert app.query_one(ChangesView).has_focus
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
