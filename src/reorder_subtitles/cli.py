@@ -12,18 +12,19 @@ non-video files are hidden. Subtitle tracks are discovered with ``ffprobe``
 Behaviour:
 - The first DirectoryTree shows visible directories and videos. Videos are
   probed lazily as their directory loads; a failed probe is marked
-  "(probe failed)" and reports the error on Enter. Videos without subtitle
-  tracks are listed with "(no subtitle tracks)" and cannot be opened.
-- Enter on a directory expands or collapses it. Enter on a video mounts and
-  focuses a SelectionList beneath the tree. Tracks are labelled
+  "(probe failed)", and videos without subtitle tracks are marked
+  "(no subtitle tracks)". Highlighting a video reveals its subtitle track
+  selector, or an inline probing/failure/no-tracks status.
+- Enter on a directory expands or collapses it. Enter on a video with tracks
+  focuses its subtitle track selector beneath the tree. Tracks are labelled
   ``[stream_index] codec language — title`` and all start checked (checked means
   "keep in output").
-- In the subtitle list: Up/Down or hovering highlights a track and previews its
-  raw SRT text in a read-only pane, extracted with ffmpeg after a short
-  debounce and cached for the app run (including failures). Space toggles a
-  track, Ctrl+Up/Ctrl+Down reorders the highlighted track (clamped at the ends,
-  highlight follows the track), Enter commits the video's new state, and
-  Escape reverts to the snapshot taken when the list was opened.
+- In the subtitle track selector: Up/Down or hovering while focused highlights a
+  track and previews its raw SRT text in a read-only pane, extracted with ffmpeg
+  after a short debounce and cached for the app run (including failures). Space
+  toggles a track and Ctrl+Up/Ctrl+Down reorders the highlighted track (clamped
+  at the ends, highlight follows the track); both commit immediately. Escape
+  returns focus to the tree without reverting.
 - The app has Browse and Changes tabs (``[`` and ``]``). The
   Changes tab is a read-only live view of committed changes: affected files,
   kept tracks in order, and dropped tracks. Enter or Ctrl+S on the Changes tab
@@ -32,11 +33,11 @@ Behaviour:
   ``reorder_subtitles_output/``, shows a success prompt, and exits. Cancel
   returns to the Changes tab. With no changes, Enter or Ctrl+S notifies
   instead.
-- Escape on the Changes tab returns to Browse. Escape on Browse discards any
-  open, uncommitted subtitle list and, if committed changes exist, prompts
-  Discard / Cancel with Cancel focused; otherwise it exits immediately.
-- Ctrl+C exits immediately and discards all changes, including any open,
-  uncommitted subtitle list or confirmation modal.
+- Escape on the Changes tab returns to Browse. Escape on Browse prompts
+  Discard / Cancel with Cancel focused when committed changes exist; otherwise
+  it exits immediately.
+- Ctrl+C exits immediately and discards all changes, including any confirmation
+  modal.
 - Changed videos are marked with ``*`` in the video tree.
 """
 

@@ -7,9 +7,9 @@
 A Textual TUI for reordering and toggling subtitle tracks across folders of videos.
 
 It browses directories for `.mkv`, `.mp4`, and `.webm` files, reads each file's subtitle tracks with
-`ffprobe`, and lets you interactively change their order and decide which tracks to keep. While
-editing a video, hovering or highlighting a subtitle track previews its raw SRT text, extracted with
-`ffmpeg`.
+`ffprobe`, and lets you interactively change their order and decide which tracks to keep.
+Highlighting a video reveals its subtitle track selector; toggling or reordering a track commits
+immediately.
 
 ## Requirements
 
@@ -35,24 +35,30 @@ and non-video files are hidden.
 Tabs:
 
 - `[` / `]` — switch between the Browse and Changes tabs, or click a tab header
-- Switching tabs preserves any open subtitle draft
+- Switching tabs preserves the highlighted video, selector state, and previous Browse focus
 
 Video tree (Browse tab):
 
-- `Up` / `Down` — move between visible entries
+- `Up` / `Down` — move between visible entries and reveal the highlighted video's subtitle track
+  selector (probing it immediately if needed)
 - `Enter` on a directory — expand or collapse it
-- `Enter` on a video — open the highlighted video's subtitle tracks
+- `Enter` on a video with tracks — focus its subtitle track selector
 - `Space` — does nothing
 - `Esc` — exit (prompts to discard committed changes if there are any)
 - `Ctrl+C` — exit immediately, discarding all changes
 
-Subtitle list (Browse tab):
+Subtitle track selector (Browse tab):
 
 - `Up` / `Down` or hover — highlight a track and preview its subtitle text
 - `Space` — toggle whether the highlighted track is kept
 - `Ctrl+Up` / `Ctrl+Down` — reorder the highlighted track
-- `Enter` — commit changes for this video and return to the video list
-- `Esc` — revert changes for this video and return to the video list
+- `Esc` — return focus to the video tree without reverting changes
+- Clicking a track — focus the selector and toggle that track
+
+Toggling or reordering a track commits immediately to the video collection. Leaving the selector
+retains its per-video highlighted track; returning to a previously focused track shows its cached
+preview or a placeholder until the selector is focused again. The preview is only extracted while
+the selector has focus, so browsing videos does not run `ffmpeg`.
 
 Changes tab:
 
@@ -65,9 +71,9 @@ committed state differs from their original state, in tree order, with the files
 subtitle tracks in order, and dropped tracks.
 
 The preview pane shows the highlighted track's raw SRT text. Uncached tracks load after a short
-debounce, and the subtitle text cache keeps both successful extractions and failures for the rest of
-the app run. Bitmap subtitle tracks (such as PGS or VobSub) are reported as unavailable rather than
-extracted.
+debounce once the selector is focused, and the subtitle text cache keeps both successful extractions
+and failures for the rest of the app run. Bitmap subtitle tracks (such as PGS or VobSub) are
+reported as unavailable rather than extracted.
 
 ### Saving
 
@@ -103,9 +109,8 @@ uv run pytest -m integration --no-cov
 
 Regenerate the sample videos manually with `uv run python tests/integration/generate_samples.py`.
 
-The implementation is split into `_browser.py` (lazy directory browsing, probing, state, and
-formatting), `_editor.py` (subtitle draft editing), `_process.py` (external command execution and
-output capture), `_ffprobe.py` (ffprobe wire validation and subtitle probing), `_ffmpeg.py`
-(subtitle text extraction), `_preview.py` (subtitle preview loading, outcomes, and cache),
-`_errors.py` (domain exceptions), `tui.py` (Textual widgets and app), and `cli.py` (argument parsing
-and entrypoint).
+The implementation is split into `_browser.py` (lazy directory browsing, probing, auto-committing
+edits, state, and formatting), `_process.py` (external command execution and output capture),
+`_ffprobe.py` (ffprobe wire validation and subtitle probing), `_ffmpeg.py` (subtitle text
+extraction), `_preview.py` (subtitle preview loading, outcomes, and cache), `_errors.py` (domain
+exceptions), `tui.py` (Textual widgets and app), and `cli.py` (argument parsing and entrypoint).
