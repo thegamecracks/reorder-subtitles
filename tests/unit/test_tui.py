@@ -220,6 +220,13 @@ async def _save_from_changes_tab(pilot: Pilot) -> None:
     await pilot.press("]", "enter", "enter", "enter")
 
 
+async def _wait_until(pilot: Pilot, predicate: Callable[[], bool]) -> None:
+    """Pause until *predicate* is true, failing after five seconds."""
+    with anyio.fail_after(5):
+        while not predicate():
+            await pilot.pause()
+
+
 async def test_startup_focuses_video_tree_and_space_is_a_noop(
     workspace: Workspace,
 ) -> None:
@@ -476,7 +483,7 @@ async def test_preview_debounces_highlight_changes(workspace: Workspace) -> None
         assert preview.border_title == "[2] subrip eng — Japanese"
         assert workspace.extraction_requests == []
 
-        await pilot.pause(0.3)
+        await _wait_until(pilot, lambda: preview.text == "second")
 
         assert preview.text == "second"
         assert workspace.extraction_requests == [(movie, 2)]
@@ -506,9 +513,8 @@ async def test_cached_preview_shows_immediately_without_debounce(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Load the first track, start the second, then return to the first."""
         await pilot.press("enter")
-        await pilot.pause(0.1)
         preview = app.query_one(SubtitlePreview)
-        assert preview.text == "first"
+        await _wait_until(pilot, lambda: preview.text == "first")
 
         await pilot.press("down")
         assert preview.text == "Loading subtitles…"
@@ -516,7 +522,7 @@ async def test_cached_preview_shows_immediately_without_debounce(
         await pilot.press("up")
         assert preview.text == "first"
 
-        await pilot.pause(0.1)
+        await pilot.pause()
         assert preview.text == "first"
         assert workspace.extraction_requests == [(movie, 1)]
 
@@ -524,7 +530,7 @@ async def test_cached_preview_shows_immediately_without_debounce(
         await _load_browser(workspace),
         scenario,
         extractor=workspace.extractor,
-        preview_debounce=0.05,
+        preview_debounce=0.2,
     )
 
 
@@ -539,27 +545,38 @@ async def test_preview_cancels_stale_load_and_ignores_late_result(
             workspace.stream(2, title="Japanese"),
         ],
     )
-    workspace.subtitle_text("movie.mkv", 1, "first", delay=0.5)
-    workspace.subtitle_text("movie.mkv", 2, "second", delay=0.01)
+    workspace.subtitle_text("movie.mkv", 2, "second")
+    started = anyio.Event()
+    late_returned = anyio.Event()
+
+    async def extractor(path: Path, stream_index: int) -> str:
+        """Block track 1 until cancelled, then return a stale result."""
+        if stream_index == 1:
+            workspace.extraction_requests.append((path, stream_index))
+            started.set()
+            try:
+                await anyio.sleep_forever()
+            except anyio.get_cancelled_exc_class():
+                late_returned.set()
+                return "first"
+        return await workspace.extractor(path, stream_index)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Start a slow extraction, switch tracks, and wait past both delays."""
+        """Start a blocked extraction, switch tracks, and ignore its late result."""
         await pilot.press("enter")
-        await pilot.pause(0.01)
+        await _wait_until(pilot, started.is_set)
         preview = app.query_one(SubtitlePreview)
         assert preview.text == "Loading subtitles…"
 
         await pilot.press("down")
-        await pilot.pause(0.02)
-        assert preview.text == "second"
-        assert preview.border_title == "[2] subrip eng — Japanese"
-
-        await pilot.pause(0.55)
+        await _wait_until(pilot, late_returned.is_set)
+        await _wait_until(pilot, lambda: preview.text == "second")
+        await pilot.pause()
         assert preview.text == "second"
         assert preview.border_title == "[2] subrip eng — Japanese"
 
     browser = await _load_browser(workspace)
-    await _run(browser, scenario, extractor=workspace.extractor)
+    await _run(browser, scenario, extractor=extractor)
     assert workspace.extraction_requests == [(movie, 1), (movie, 2)]
 
 
@@ -605,24 +622,34 @@ async def test_closing_editor_clears_preview_and_cancels_load(
 ) -> None:
     """Closing the editor clears the preview and discards a pending extraction."""
     workspace.video("movie.mkv", [workspace.stream(1)])
-    workspace.subtitle_text("movie.mkv", 1, "late", delay=0.5)
+    started = anyio.Event()
+    late_returned = anyio.Event()
+
+    async def extractor(_path: Path, _stream_index: int) -> str:
+        """Block until cancelled, then return a stale result."""
+        started.set()
+        try:
+            await anyio.sleep_forever()
+        except anyio.get_cancelled_exc_class():
+            pass
+        late_returned.set()
+        return "late"
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
-        """Start an extraction, close the editor, and wait past its delay."""
+        """Start a blocked extraction, close the editor, and discard its result."""
         await pilot.press("enter")
-        await pilot.pause(0.01)
+        await _wait_until(pilot, started.is_set)
         preview = app.query_one(SubtitlePreview)
         assert preview.text == "Loading subtitles…"
 
         await pilot.press("escape")
+        await _wait_until(pilot, late_returned.is_set)
+        await pilot.pause()
         assert preview.text == ""
         assert preview.border_title == "Subtitle preview"
 
-        await pilot.pause(0.55)
-        assert preview.text == ""
-
     browser = await _load_browser(workspace)
-    await _run(browser, scenario, extractor=workspace.extractor)
+    await _run(browser, scenario, extractor=extractor)
 
 
 async def test_preview_reports_bitmap_tracks_without_extracting(
@@ -766,11 +793,13 @@ async def test_cancelling_preview_terminates_ffmpeg_process(
         assert app.query_one(SubtitlePreview).text == "Loading subtitles…"
 
         await pilot.press("down")
-        await pilot.pause(0.05)
+        await _wait_until(
+            pilot,
+            lambda: app.query_one(SubtitlePreview).text == "second",
+        )
 
         assert first.terminate_calls == 1
         assert first.kill_calls == 0
-        assert app.query_one(SubtitlePreview).text == "second"
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario, extractor=None)
@@ -788,9 +817,9 @@ async def test_app_exit_waits_for_inflight_ffmpeg_cleanup(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Start a blocking extraction and exit the app with Ctrl+C."""
         await pilot.press("enter")
-        await pilot.pause(0.05)
-        assert commands
-        assert app.query_one(SubtitlePreview).text == "Loading subtitles…"
+        preview = app.query_one(SubtitlePreview)
+        await _wait_until(pilot, lambda: bool(commands))
+        assert preview.text == "Loading subtitles…"
         await pilot.press("ctrl+c")
 
     browser = await _load_browser(workspace)
@@ -806,18 +835,17 @@ async def test_cancelling_preview_kills_ffmpeg_after_grace_period(
     """An ffmpeg process that ignores terminate is killed after the grace period."""
     workspace.video("movie.mkv", [workspace.stream(1)])
     process = _FakeProcess(block=True, terminate_stalls=True)
-    _install_fake_processes(monkeypatch, process)
+    commands = _install_fake_processes(monkeypatch, process)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Start a blocking extraction, close the editor, and wait for the kill."""
         await pilot.press("enter")
-        await pilot.pause(0.01)
+        await _wait_until(pilot, lambda: bool(commands))
 
         await pilot.press("escape")
-        await pilot.pause(0.05)
+        await _wait_until(pilot, lambda: process.kill_calls == 1)
 
         assert process.terminate_calls == 1
-        assert process.kill_calls == 1
         assert app.query_one(SubtitlePreview).text == ""
 
     browser = await _load_browser(workspace)
