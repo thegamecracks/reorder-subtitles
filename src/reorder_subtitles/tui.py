@@ -390,6 +390,7 @@ class ReorderSubtitlesApp(App[str | None]):
 
     #video-tree {
         height: 1fr;
+        border: solid $accent;
     }
 
     #subtitle-title {
