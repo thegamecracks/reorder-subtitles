@@ -9,7 +9,7 @@ from typing import ClassVar, Literal
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Container, Horizontal, Vertical
+from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.strip import Strip
@@ -316,18 +316,26 @@ class ReorderSubtitlesApp(App[str | None]):
     """TUI for reordering and toggling subtitle tracks."""
 
     CSS = """
-    #video-list {
+    #main-content {
+        height: 1fr;
+    }
+
+    #left-panel {
+        width: 1fr;
+        height: 1fr;
+    }
+
+    #video-title {
         height: auto;
-        max-height: 50%;
+    }
+
+    #video-list {
+        height: 1fr;
     }
 
     #subtitle-title {
         height: auto;
         margin-top: 1;
-    }
-
-    #subtitle-panel {
-        height: 1fr;
     }
 
     #subtitle-content {
@@ -336,13 +344,12 @@ class ReorderSubtitlesApp(App[str | None]):
 
     #subtitle-list {
         width: 1fr;
-        height: auto;
-        max-height: 12;
+        height: 1fr;
         border: solid $accent;
     }
 
     #subtitle-preview {
-        width: 1fr;
+        width: 2fr;
         height: 1fr;
         margin-left: 1;
         border: solid $accent;
@@ -399,23 +406,25 @@ class ReorderSubtitlesApp(App[str | None]):
         self._preview_worker: Worker[None] | None = None
 
     def compose(self) -> ComposeResult:
-        """Show the video list, subtitle panel placeholder, and footer."""
-        yield Label(
-            "Select a video and press Enter to edit its subtitle tracks.",
-            id="video-title",
-        )
-        yield VideoList(
-            *[Selection(video_prompt(video), video.path) for video in self.collection],
-            id="video-list",
-        )
-        yield Label("", id="subtitle-title")
-        with Container(id="subtitle-panel"), Horizontal(id="subtitle-content"):
+        """Show the video and subtitle lists on the left, preview on the right, and footer."""
+        with Horizontal(id="main-content"):
+            with Vertical(id="left-panel"):
+                yield Label(
+                    "Select a video and press Enter to edit its subtitle tracks.",
+                    id="video-title",
+                )
+                yield VideoList(
+                    *[Selection(video_prompt(video), video.path) for video in self.collection],
+                    id="video-list",
+                )
+                yield Label("", id="subtitle-title")
+                yield Vertical(id="subtitle-content")
             yield SubtitlePreview()
         yield Footer()
 
     def on_mount(self) -> None:
         """Focus the video list, highlight the first video, and start the preview worker."""
-        self.query_one("#subtitle-content", Horizontal).display = False
+        self.query_one("#subtitle-content", Vertical).display = False
         video_list = self.query_one("#video-list", VideoList)
         if self.collection:
             video_list.highlighted = 0
@@ -439,7 +448,7 @@ class ReorderSubtitlesApp(App[str | None]):
         self._preview_loader.cancel()
         if subtitle_list := list(self.query(SubtitleList)):
             await subtitle_list[0].remove()
-        self.query_one("#subtitle-content", Horizontal).display = False
+        self.query_one("#subtitle-content", Vertical).display = False
         self.query_one(SubtitlePreview).clear_preview()
         self.query_one("#subtitle-title", Label).update("")
         self._draft = None
@@ -460,11 +469,10 @@ class ReorderSubtitlesApp(App[str | None]):
             f"Subtitles — {video.label}  "
             "(Space toggle · Ctrl+↑/↓ reorder · Enter confirm · Esc revert)",
         )
-        content = self.query_one("#subtitle-content", Horizontal)
-        preview = self.query_one(SubtitlePreview)
+        content = self.query_one("#subtitle-content", Vertical)
         content.display = True
         subtitle_list = SubtitleList(draft)
-        content.mount(subtitle_list, before=preview)
+        content.mount(subtitle_list)
         subtitle_list.highlighted = 0
         subtitle_list.focus()
 
