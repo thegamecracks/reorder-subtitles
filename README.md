@@ -32,22 +32,37 @@ and non-video files are hidden.
 
 ### Controls
 
-Video tree:
+Tabs:
+
+- `Ctrl+Tab` / `Ctrl+Shift+Tab` — switch between the Browse and Changes tabs, or click a tab header
+- Switching tabs preserves any open subtitle draft
+
+Video tree (Browse tab):
 
 - `Up` / `Down` — move between visible entries
 - `Enter` on a directory — expand or collapse it
 - `Enter` on a video — open the highlighted video's subtitle tracks
 - `Space` — does nothing
-- `Esc` — exit (prompts to save if there are changes)
-- `Ctrl+C` — same as `Esc`
+- `Esc` — exit (prompts to discard committed changes if there are any)
+- `Ctrl+C` — exit immediately, discarding all changes
 
-Subtitle list:
+Subtitle list (Browse tab):
 
 - `Up` / `Down` or hover — highlight a track and preview its subtitle text
 - `Space` — toggle whether the highlighted track is kept
 - `Ctrl+Up` / `Ctrl+Down` — reorder the highlighted track
 - `Enter` — commit changes for this video and return to the video list
 - `Esc` — revert changes for this video and return to the video list
+
+Changes tab:
+
+- `Up` / `Down` / `PageUp` / `PageDown` — scroll the committed changes
+- `Enter` / `Ctrl+S` — prompt to save the committed changes
+- `Esc` — return to the Browse tab
+
+The Changes tab is read-only and updates as videos are committed. It lists only videos whose
+committed state differs from their original state, in tree order, with the files affected, kept
+subtitle tracks in order, and dropped tracks.
 
 The preview pane shows the highlighted track's raw SRT text. Uncached tracks load after a short
 debounce, and the subtitle text cache keeps both successful extractions and failures for the rest of
@@ -56,15 +71,19 @@ extracted.
 
 ### Saving
 
-When exiting with changes, the app shows a **Save / Discard / Cancel** dialog:
+Saving happens from the Changes tab. Pressing `Enter` or `Ctrl+S` there shows a **Save / Cancel**
+dialog when there are committed changes; with no changes, the app notifies instead.
 
 - **Save** — prints the planned output under `reorder_subtitles_output/`, mirroring each changed
-  video's path relative to the browsed root, including kept tracks in order and dropped tracks
-- **Discard** — exits without saving
-- **Cancel** — returns to the app
+  video's path relative to the browsed root, including kept tracks in order and dropped tracks; then
+  shows `Successfully saved to reorder_subtitles_output!` before exiting
+- **Cancel** — returns to the Changes tab
 
-At present **no files are written**: the Save action only prints what would be saved. Videos whose
-final state matches the original exit immediately without prompting.
+At present **no files are written**: the Save action only prints what would be saved.
+
+Exiting from the Browse tab with `Esc` never offers Save. If there are committed changes, it shows a
+**Discard / Cancel** dialog with **Cancel** focused; otherwise it exits immediately. Videos whose
+final state matches the original do not count as changes.
 
 ## Development
 

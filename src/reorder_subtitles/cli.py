@@ -24,12 +24,17 @@ Behaviour:
   track, Ctrl+Up/Ctrl+Down reorders the highlighted track (clamped at the ends,
   highlight follows the track), Enter commits the video's new state, and
   Escape reverts to the snapshot taken when the list was opened.
-- Escape on the video tree opens a Save / Discard / Cancel modal.
-  Save prints the planned output (no files are written yet), mirroring changed
-  videos' paths relative to the root under ``reorder_subtitles_output/``;
-  Discard exits without saving; Cancel returns to the app. If the committed
-  state matches the original state, the app exits immediately without
-  prompting. Any open, uncommitted subtitle list is discarded first.
+- The app has Browse and Changes tabs (Ctrl+Tab / Ctrl+Shift+Tab). The
+  Changes tab is a read-only live view of committed changes: affected files,
+  kept tracks in order, and dropped tracks. Enter or Ctrl+S on the Changes tab
+  prompts Save / Cancel; Save prints the planned output (no files are written
+  yet), mirroring changed videos' paths relative to the root under
+  ``reorder_subtitles_output/``, shows a success prompt, and exits. Cancel
+  returns to the Changes tab. With no changes, Enter or Ctrl+S notifies
+  instead.
+- Escape on the Changes tab returns to Browse. Escape on Browse discards any
+  open, uncommitted subtitle list and, if committed changes exist, prompts
+  Discard / Cancel with Cancel focused; otherwise it exits immediately.
 - Ctrl+C exits immediately and discards all changes, including any open,
   uncommitted subtitle list or confirmation modal.
 - Changed videos are marked with ``*`` in the video tree.
