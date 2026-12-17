@@ -38,7 +38,7 @@ def samples() -> SampleVideos:
     return SampleVideos(SAMPLE_DIR)
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(autouse=True, scope="session")
 def _require_ffmpeg_tools() -> None:
     """Skip integration tests when real ffmpeg or ffprobe is unavailable."""
     missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
