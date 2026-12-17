@@ -38,3 +38,13 @@ repos:
     rev: v1.4.0
     hooks:
       - id: ty
+
+  - repo: builtin
+    hooks:
+      # Fixed pilot.pause(...) delays make TUI tests slow and timing-dependent.
+      # Wait for an event or condition instead (e.g. _wait_until in test_tui.py).
+      # If a fixed pause is genuinely needed, explain why in an inline comment.
+      - id: deny-pattern
+        name: require inline comment for fixed pilot.pause delays
+        args: ['^[^#]*pilot\.pause\(\s*[^)\s][^)]*\)[^#]*$']
+        files: ^tests/.*\.py$

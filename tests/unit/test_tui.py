@@ -784,12 +784,12 @@ async def test_cancelling_preview_terminates_ffmpeg_process(
     )
     first = _FakeProcess(block=True)
     second = _FakeProcess(stdout=b"second")
-    _install_fake_processes(monkeypatch, first, second)
+    commands = _install_fake_processes(monkeypatch, first, second)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Start a blocking extraction, switch tracks, and check cleanup."""
         await pilot.press("enter")
-        await pilot.pause(0.01)
+        await _wait_until(pilot, lambda: bool(commands))
         assert app.query_one(SubtitlePreview).text == "Loading subtitles…"
 
         await pilot.press("down")
