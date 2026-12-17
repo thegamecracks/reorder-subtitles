@@ -12,6 +12,7 @@
 - AnyIO: https://anyio.readthedocs.io/en/stable/index.html
 - Pydantic: https://pydantic.dev/docs/validation/latest/llms.txt
 - Textual: https://textual.textualize.io/guide/
+- Textual testing: https://textual.textualize.io/guide/testing/
 
 ## Code quality tooling
 
@@ -36,7 +37,9 @@ files with fake ffprobe responses in the `Workspace` fixture; keep unit tests fr
 executables. Integration tests live under `tests/integration`, run real `ffmpeg`/`ffprobe` against
 the committed samples staged by `SampleVideos`, and are selected with `-m integration`. Tests may
 import this project's internal `_`-prefixed modules for type annotations: the seam rule constrains
-the behavior exercised, not the types referenced. See the `testing` skill for test design.
+the behavior exercised, not the types referenced. See the `testing` skill for test design. TUI test
+timing fixtures live in `tests/conftest.py` (`_fast_pilot_idle`, `_disable_textual_animations`,
+`_fast_process_cleanup`); check them before adding waits.
 
 ## Type annotations
 
