@@ -165,6 +165,12 @@ def _fast_pilot_idle(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _disable_textual_animations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip Textual's 300ms tab and screen animations during tests."""
+    monkeypatch.setattr("textual.constants.TEXTUAL_ANIMATIONS", "none")
+
+
+@pytest.fixture(autouse=True)
 def _fast_process_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shorten the terminate-to-kill grace period so cleanup tests stay fast."""
     monkeypatch.setattr("reorder_subtitles._process._TERMINATE_GRACE_PERIOD", 0.01)
