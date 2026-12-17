@@ -52,9 +52,6 @@ async def run_tui(directory: Path) -> str | None:
         The planned save summary, or ``None`` if the user discarded or cancelled.
     """
     browser = VideoBrowser(directory, probe_subtitles)
-    listing = browser.list_directory(directory)
-    for path in listing.videos:
-        await browser.probe_video(path)
     return await ReorderSubtitlesApp(browser).run_async()
 
 

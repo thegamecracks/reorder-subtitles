@@ -43,6 +43,7 @@ class Workspace:
         self._responses: dict[Path, ProbeResponse] = {}
         self._extractions: dict[tuple[Path, int], ExtractionResponse] = {}
         self.extraction_requests: list[tuple[Path, int]] = []
+        self.probe_requests: list[Path] = []
 
     @staticmethod
     def stream(
@@ -140,6 +141,7 @@ class Workspace:
         if self.missing_ffprobe:
             raise ExecutableNotFoundError("ffprobe")
         path = await anyio.to_thread.run_sync(Path(command[-1]).resolve)
+        self.probe_requests.append(path)
         if path not in self._responses:
             pytest.fail(f"unexpected ffprobe path: {path}")
         response = self._responses[path]

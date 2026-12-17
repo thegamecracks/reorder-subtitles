@@ -2,26 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+from collections.abc import Iterable
 from pathlib import Path
 from typing import ClassVar, Literal
 
-from textual import events
+from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import Reactive
 from textual.screen import ModalScreen
-from textual.strip import Strip
-from textual.widgets import Button, Footer, Label, SelectionList, TextArea
+from textual.widgets import Button, DirectoryTree, Footer, Label, SelectionList, TextArea
+from textual.widgets._directory_tree import DirEntry
+from textual.widgets._tree import TreeNode
 from textual.widgets.selection_list import Selection
 from textual.worker import Worker, WorkerCancelled
 
 from ._browser import (
     ProbeFailure,
+    ProbeOutcome,
     VideoBrowser,
-    VideoState,
     track_label,
     video_row_prompt,
 )
@@ -36,53 +39,100 @@ from ._preview import (
 )
 
 
-class VideoListChosen(Message):
-    """Posted when the user presses Enter on a video."""
+class VideoTreeLoaded(Message):
+    """Posted when a directory's video nodes have been added to the tree."""
 
-    def __init__(self, path: Path) -> None:
-        """Store the chosen video's path.
+    def __init__(self, videos: tuple[Path, ...]) -> None:
+        """Store the video paths in tree order.
 
-        :param path: The path of the chosen video.
+        :param videos: The videos loaded for the expanded directory.
         """
         super().__init__()
-        self.path = path
+        self.videos = videos
 
 
-class VideoList(SelectionList[Path]):
-    """Video picker without checkboxes; Enter opens the highlighted video."""
+class VideoTree(DirectoryTree):
+    """Directory tree showing only browsable directories and video files."""
 
-    # SelectionList inherits OptionList's Enter -> "select" toggle, so override
-    # Enter (and Space here) via BINDINGS to keep them from toggling.
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("enter", "choose", "Edit subtitles"),
         Binding("space", "noop", show=False),
     ]
 
-    def action_choose(self) -> None:
-        """Post VideoListChosen for the highlighted option."""
-        index = self.highlighted
-        if index is None:
-            return
-        option = self.get_option_at_index(index)
-        self.post_message(VideoListChosen(option.value))
+    def __init__(self, browser: VideoBrowser, *, widget_id: str | None = None) -> None:
+        """Build the tree rooted at the browser's root directory.
+
+        :param browser: The video browser that owns filtering and probing.
+        :param widget_id: The widget ID.
+        """
+        self.browser = browser
+        self._video_nodes: dict[Path, TreeNode[DirEntry]] = {}
+        super().__init__(browser.root, id=widget_id)
+
+    async def watch_path(self) -> None:
+        """Reload the tree and label the root with the directory name."""
+        await super().watch_path()
+        resolved = self.browser.root.resolve()
+        self.root.set_label(resolved.name or str(resolved))
 
     def action_noop(self) -> None:
-        """Ignore Space on the video list."""
+        """Ignore Space on the video tree."""
 
-    def _get_left_gutter_width(self) -> int:
-        """Hide the selection checkbox gutter.
+    def action_select_cursor(self) -> None:
+        """Expand directories on Enter, but never collapse the root header."""
+        if self.cursor_node is self.root:
+            return
+        super().action_select_cursor()
 
-        :returns: Always zero.
+    @work(thread=True, exit_on_error=False)
+    def _load_directory(self, node: TreeNode[DirEntry]) -> list[Path]:
+        """Load one directory through the browser's filtered listing.
+
+        :param node: The directory node to populate.
+        :returns: Its directories followed by its video files.
         """
-        return 0
+        assert node.data is not None
+        listing = self.browser.list_directory(node.data.path)
+        return [*listing.directories, *listing.videos]
 
-    def render_line(self, y: int) -> Strip:
-        """Render like OptionList, omitting SelectionList's checkbox.
+    def _populate_node(self, node: TreeNode[DirEntry], content: Iterable[Path]) -> None:
+        """Add filtered children, label videos, and announce them for probing.
 
-        :param y: The row index to render.
-        :returns: The rendered line strip.
+        :param node: The directory node being populated.
+        :param content: The filtered child paths in tree order.
         """
-        return super(SelectionList, self).render_line(y)
+        for child in node.children:
+            if child.data is not None:
+                self._video_nodes.pop(child.data.path, None)
+        super()._populate_node(node, content)
+        videos: list[Path] = []
+        for child in node.children:
+            if child.data is None or child.allow_expand:
+                continue
+            path = child.data.path
+            self._video_nodes[path] = child
+            child.set_label(video_row_prompt(path, self.browser.outcome(path)))
+            videos.append(path)
+        if node is self.root:
+            self.call_after_refresh(self._select_first_video)
+        self.post_message(VideoTreeLoaded(tuple(videos)))
+
+    def _select_first_video(self) -> None:
+        """Move the cursor to the first visible video node, if any."""
+        for line in range(self.last_line + 1):
+            node = self.get_node_at_line(line)
+            if node is not None and not node.allow_expand:
+                self.move_cursor(node)
+                return
+
+    def update_video(self, path: Path, outcome: ProbeOutcome) -> None:
+        """Update a video node's label after a probe completes.
+
+        :param path: The video path to update.
+        :param outcome: Its probe outcome.
+        """
+        node = self._video_nodes.get(path)
+        if node is not None:
+            node.set_label(video_row_prompt(path, outcome))
 
 
 class SubtitleListCommitted(Message):
@@ -338,7 +388,7 @@ class ReorderSubtitlesApp(App[str | None]):
         height: auto;
     }
 
-    #video-list {
+    #video-tree {
         height: 1fr;
     }
 
@@ -413,6 +463,8 @@ class ReorderSubtitlesApp(App[str | None]):
         )
         self._draft: SubtitleDraft | None = None
         self._preview_worker: Worker[None] | None = None
+        self._probe_worker: Worker[None] | None = None
+        self._probe_queue: asyncio.Queue[Path] = asyncio.Queue()
 
     def compose(self) -> ComposeResult:
         """Show the video and subtitle lists on the left, preview on the right, and footer."""
@@ -422,38 +474,48 @@ class ReorderSubtitlesApp(App[str | None]):
                     "Select a video and press Enter to edit its subtitle tracks.",
                     id="video-title",
                 )
-                listing = self.browser.list_directory(self.browser.root)
-                yield VideoList(
-                    *[
-                        Selection(
-                            video_row_prompt(path, self.browser.outcome(path)),
-                            path,
-                        )
-                        for path in listing.videos
-                    ],
-                    id="video-list",
-                )
+                yield VideoTree(self.browser, widget_id="video-tree")
                 yield Label("", id="subtitle-title")
                 yield Vertical(id="subtitle-content")
             yield SubtitlePreview()
         yield Footer()
 
     def on_mount(self) -> None:
-        """Focus the video list, highlight the first video, and start the preview worker."""
+        """Focus the video tree and start the preview and probing workers."""
         self.query_one("#subtitle-content", Vertical).display = False
-        video_list = self.query_one("#video-list", VideoList)
-        if video_list.options:
-            video_list.highlighted = 0
-        video_list.focus()
+        self._video_tree().focus()
         self._preview_worker = self.run_worker(
             self._preview_loader.run(),
             name="preview",
             group="preview",
         )
+        self._probe_worker = self.run_worker(
+            self._probe_loop(),
+            name="probe",
+            group="probe",
+        )
 
-    def _video_list(self) -> VideoList:
-        """Return the video SelectionList."""
-        return self.query_one("#video-list", VideoList)
+    def _video_tree(self) -> VideoTree:
+        """Return the video DirectoryTree."""
+        return self.query_one("#video-tree", VideoTree)
+
+    def on_video_tree_loaded(self, event: VideoTreeLoaded) -> None:
+        """Queue sequential probes for newly loaded videos.
+
+        :param event: The directory-loaded message.
+        """
+        for path in event.videos:
+            self._probe_queue.put_nowait(path)
+
+    async def _probe_loop(self) -> None:
+        """Probe queued videos sequentially and update their tree rows."""
+        while True:
+            path = await self._probe_queue.get()
+            try:
+                outcome = await self.browser.probe_video(path)
+                self._video_tree().update_video(path, outcome)
+            finally:
+                self._probe_queue.task_done()
 
     def _subtitle_list(self) -> SubtitleList:
         """Return the subtitle list."""
@@ -469,19 +531,21 @@ class ReorderSubtitlesApp(App[str | None]):
         self.query_one("#subtitle-title", Label).update("")
         self._draft = None
 
-    async def on_video_list_chosen(self, event: VideoListChosen) -> None:
-        """Open the subtitle editor for the chosen video.
+    async def on_directory_tree_file_selected(
+        self,
+        event: DirectoryTree.FileSelected,
+    ) -> None:
+        """Probe the chosen video if needed and open its subtitle editor.
 
-        :param event: The message containing the chosen video's path.
+        :param event: The file-selected message containing the video path.
         """
-        outcome = self.browser.outcome(event.path)
+        outcome = await self.browser.probe_video(event.path)
+        self._video_tree().update_video(event.path, outcome)
         if isinstance(outcome, ProbeFailure):
             self.notify(
                 f"{event.path.name} could not be probed: {outcome.message}",
                 severity="error",
             )
-            return
-        if not isinstance(outcome, VideoState):
             return
         if not outcome.committed:
             self.notify(f"{outcome.label} has no subtitle tracks", severity="warning")
@@ -566,18 +630,10 @@ class ReorderSubtitlesApp(App[str | None]):
         if self._draft is None:
             return
         updated = self.browser.commit(self._draft.path, self._draft.entries)
-        video_list = self._video_list()
-        index = next(
-            index
-            for index in range(len(video_list.options))
-            if video_list.get_option_at_index(index).value == updated.path
-        )
-        video_list.replace_option_prompt_at_index(
-            index,
-            video_row_prompt(updated.path, updated),
-        )
+        video_tree = self._video_tree()
+        video_tree.update_video(updated.path, updated)
         await self._close_editor()
-        video_list.focus()
+        video_tree.focus()
 
     async def on_subtitle_list_cancelled(self, _event: SubtitleListCancelled) -> None:
         """Discard the edit and return to the video list.
@@ -585,10 +641,15 @@ class ReorderSubtitlesApp(App[str | None]):
         :param _event: The cancellation message.
         """
         await self._close_editor()
-        self._video_list().focus()
+        self._video_tree().focus()
 
     async def on_unmount(self) -> None:
-        """Cancel any in-flight preview load and wait for cleanup on exit."""
+        """Cancel in-flight preview and probe work and wait for cleanup."""
+        if self._probe_worker is not None:
+            if not self._probe_worker.is_cancelled:
+                self._probe_worker.cancel()
+            with contextlib.suppress(WorkerCancelled):
+                await self._probe_worker.wait()
         if self._preview_worker is not None:
             if not self._preview_worker.is_cancelled:
                 self._preview_worker.cancel()
@@ -608,7 +669,7 @@ class ReorderSubtitlesApp(App[str | None]):
             return
         if self._draft is not None:
             await self._close_editor()
-            self._video_list().focus()
+            self._video_tree().focus()
         if not self.browser.has_changes:
             self.exit(None)
             return
@@ -627,4 +688,4 @@ class ReorderSubtitlesApp(App[str | None]):
         elif result == "discard":
             self.exit(None)
         else:
-            self._video_list().focus()
+            self._video_tree().focus()

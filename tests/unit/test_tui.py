@@ -21,7 +21,7 @@ from reorder_subtitles.tui import (
     ReorderSubtitlesApp,
     SubtitleList,
     SubtitlePreview,
-    VideoList,
+    VideoTree,
 )
 from tests.conftest import Workspace
 
@@ -30,14 +30,10 @@ pytestmark = pytest.mark.unit
 
 async def _load_browser(workspace: Workspace) -> VideoBrowser:
     """Build a browser with fake probing over real temp files."""
-    browser = VideoBrowser(
+    return VideoBrowser(
         workspace.root,
         partial(probe_subtitles, runner=workspace.runner),
     )
-    listing = browser.list_directory(browser.root)
-    for path in listing.videos:
-        await browser.probe_video(path)
-    return browser
 
 
 async def _empty_extractor(_path: Path, _stream_index: int) -> str:
@@ -156,17 +152,52 @@ async def _run(
         )
 
     async with app.run_test() as pilot:
+        await _wait_for_tree_ready(app, pilot)
         await scenario(app, pilot)
     return app
 
 
+async def _wait_for_tree_ready(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+    """Wait for the root listing and its probes to finish."""
+    tree = app.query_one("#video-tree", VideoTree)
+    with anyio.fail_after(5):
+        while tree.root.data is None or not tree.root.data.loaded:
+            await pilot.pause()
+    await _wait_for_probes(app, pilot)
+
+
+async def _wait_for_probes(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+    """Wait until no visible video row is still probing."""
+    tree = app.query_one("#video-tree", VideoTree)
+    with anyio.fail_after(5):
+        while True:
+            nodes = [tree.get_node_at_line(line) for line in range(tree.last_line + 1)]
+            if not any(node is not None and "(probing…" in str(node.label) for node in nodes):
+                break
+            await pilot.pause()
+        await pilot.pause()
+
+
+def _visible_labels(app: ReorderSubtitlesApp) -> list[str]:
+    """Return every visible tree row label, including the root and directories."""
+    tree = app.query_one("#video-tree", VideoTree)
+    labels: list[str] = []
+    for line in range(tree.last_line + 1):
+        node = tree.get_node_at_line(line)
+        if node is not None:
+            labels.append(str(node.label))
+    return labels
+
+
 def _video_prompts(app: ReorderSubtitlesApp) -> list[str]:
-    """Return the visible video-list prompts."""
-    video_list = app.query_one("#video-list", VideoList)
-    return [
-        str(video_list.get_option_at_index(index).prompt)
-        for index in range(len(video_list.options))
-    ]
+    """Return the visible video-tree row labels."""
+    tree = app.query_one("#video-tree", VideoTree)
+    prompts: list[str] = []
+    for line in range(tree.last_line + 1):
+        node = tree.get_node_at_line(line)
+        if node is not None and not node.allow_expand:
+            prompts.append(str(node.label))
+    return prompts
 
 
 def _subtitle_prompts(app: ReorderSubtitlesApp) -> list[str]:
@@ -180,7 +211,7 @@ def _selected_tracks(app: ReorderSubtitlesApp) -> list[int]:
     return list(app.query_one(SubtitleList).selected)
 
 
-async def test_startup_focuses_video_list_and_space_is_a_noop(
+async def test_startup_focuses_video_tree_and_space_is_a_noop(
     workspace: Workspace,
 ) -> None:
     """Startup highlights the first video and Space does not open an editor."""
@@ -193,9 +224,11 @@ async def test_startup_focuses_video_list_and_space_is_a_noop(
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Check initial focus, prompts, and Space behavior."""
-        video_list = app.query_one("#video-list", VideoList)
-        assert video_list.has_focus
-        assert video_list.highlighted == 0
+        video_tree = app.query_one("#video-tree", VideoTree)
+        assert video_tree.has_focus
+        assert video_tree.cursor_node is not None
+        assert video_tree.cursor_node.data is not None
+        assert video_tree.cursor_node.data.path == workspace.root / "a.mkv"
         assert _video_prompts(app) == [
             "a.mkv  (2 tracks)",
             "b.mkv  (no subtitle tracks)",
@@ -205,8 +238,10 @@ async def test_startup_focuses_video_list_and_space_is_a_noop(
         await pilot.press("space")
 
         assert len(app.query(SubtitleList)) == 0
-        assert video_list.highlighted == 0
-        assert video_list.has_focus
+        assert video_tree.cursor_node is not None
+        assert video_tree.cursor_node.data is not None
+        assert video_tree.cursor_node.data.path == workspace.root / "a.mkv"
+        assert video_tree.has_focus
         assert _video_prompts(app) == [
             "a.mkv  (2 tracks)",
             "b.mkv  (no subtitle tracks)",
@@ -495,7 +530,7 @@ async def test_preview_cancels_stale_load_and_ignores_late_result(
             workspace.stream(2, title="Japanese"),
         ],
     )
-    workspace.subtitle_text("movie.mkv", 1, "first", delay=0.05)
+    workspace.subtitle_text("movie.mkv", 1, "first", delay=0.5)
     workspace.subtitle_text("movie.mkv", 2, "second", delay=0.01)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
@@ -510,7 +545,7 @@ async def test_preview_cancels_stale_load_and_ignores_late_result(
         assert preview.text == "second"
         assert preview.border_title == "[2] subrip eng — Japanese"
 
-        await pilot.pause(0.06)
+        await pilot.pause(0.55)
         assert preview.text == "second"
         assert preview.border_title == "[2] subrip eng — Japanese"
 
@@ -561,7 +596,7 @@ async def test_closing_editor_clears_preview_and_cancels_load(
 ) -> None:
     """Closing the editor clears the preview and discards a pending extraction."""
     workspace.video("movie.mkv", [workspace.stream(1)])
-    workspace.subtitle_text("movie.mkv", 1, "late", delay=0.05)
+    workspace.subtitle_text("movie.mkv", 1, "late", delay=0.5)
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Start an extraction, close the editor, and wait past its delay."""
@@ -574,7 +609,7 @@ async def test_closing_editor_clears_preview_and_cancels_load(
         assert preview.text == ""
         assert preview.border_title == "Subtitle preview"
 
-        await pilot.pause(0.08)
+        await pilot.pause(0.55)
         assert preview.text == ""
 
     browser = await _load_browser(workspace)
@@ -805,7 +840,7 @@ async def test_opening_video_without_tracks_warns_and_keeps_editor_closed(
 
         assert notifications == [("empty.mkv has no subtitle tracks", "warning")]
         assert len(app.query(SubtitleList)) == 0
-        assert app.query_one("#video-list", VideoList).has_focus
+        assert app.query_one("#video-tree", VideoTree).has_focus
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
@@ -843,7 +878,7 @@ async def test_probe_failure_marks_row_and_notifies_on_enter(
             ),
         ]
         assert len(app.query(SubtitleList)) == 0
-        assert app.query_one("#video-list", VideoList).has_focus
+        assert app.query_one("#video-tree", VideoTree).has_focus
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
@@ -1015,7 +1050,7 @@ async def test_committing_toggled_and_reordered_tracks_marks_video_changed(
         await pilot.press("enter")
 
         assert len(app.query(SubtitleList)) == 0
-        assert app.query_one("#video-list", VideoList).has_focus
+        assert app.query_one("#video-tree", VideoTree).has_focus
         assert _video_prompts(app) == ["movie.mkv  (2 tracks) *"]
 
         await pilot.press("enter")
@@ -1047,7 +1082,7 @@ async def test_cancelling_subtitle_edit_reverts_to_opened_snapshot(
         await pilot.press("enter", "space", "ctrl+down", "escape")
 
         assert len(app.query(SubtitleList)) == 0
-        assert app.query_one("#video-list", VideoList).has_focus
+        assert app.query_one("#video-tree", VideoTree).has_focus
         assert _video_prompts(app) == ["movie.mkv  (2 tracks)"]
 
         await pilot.press("enter")
@@ -1355,7 +1390,7 @@ async def test_cancel_choice_returns_to_app_and_focuses_video_list(
         await pilot.click("#cancel")
 
         assert not isinstance(app.screen, ConfirmScreen)
-        assert app.query_one("#video-list", VideoList).has_focus
+        assert app.query_one("#video-tree", VideoTree).has_focus
         assert _video_prompts(app) == ["movie.mkv  (1 track) *"]
 
     browser = await _load_browser(workspace)
@@ -1377,7 +1412,7 @@ async def test_modal_escape_cancels_without_exiting(
 
         await pilot.press("escape")
         assert not isinstance(app.screen, ConfirmScreen)
-        assert app.query_one("#video-list", VideoList).has_focus
+        assert app.query_one("#video-tree", VideoTree).has_focus
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
@@ -1399,3 +1434,153 @@ async def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> No
     browser = await _load_browser(workspace)
     app = await _run(browser, scenario)
     assert app.return_value is None
+
+
+async def test_video_tree_hides_non_videos_and_dot_entries(
+    workspace: Workspace,
+) -> None:
+    """The tree shows the root, visible directories, and visible videos only."""
+    workspace.video("a.mkv", [workspace.stream(1)])
+    workspace.video("b.mkv", [workspace.stream(4)])
+    workspace.file("notes.txt")
+    workspace.file(".hidden.txt")
+    workspace.video(".hidden.mkv", [workspace.stream(2)])
+    workspace.directory(".hidden-dir")
+    workspace.directory("empty")
+    workspace.directory("sub")
+    workspace.video("sub/nested.mkv", [workspace.stream(3)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Inspect visible labels, lazy probing, and directory navigation."""
+        root_label = workspace.root.resolve().name
+        assert _visible_labels(app) == [
+            root_label,
+            "empty",
+            "sub",
+            "a.mkv  (1 track)",
+            "b.mkv  (1 track)",
+        ]
+        assert workspace.probe_requests == [
+            (workspace.root / "a.mkv").resolve(),
+            (workspace.root / "b.mkv").resolve(),
+        ]
+
+        tree = app.query_one("#video-tree", VideoTree)
+        assert tree.cursor_node is not None
+        assert tree.cursor_node.data is not None
+        assert tree.cursor_node.data.path == workspace.root / "a.mkv"
+
+        await pilot.press("up", "space")
+        assert _visible_labels(app) == [
+            root_label,
+            "empty",
+            "sub",
+            "a.mkv  (1 track)",
+            "b.mkv  (1 track)",
+        ]
+
+        await pilot.press("enter")
+        with anyio.fail_after(5):
+            while "nested.mkv  (1 track)" not in _video_prompts(app):
+                await pilot.pause()
+        assert _visible_labels(app) == [
+            root_label,
+            "empty",
+            "sub",
+            "nested.mkv  (1 track)",
+            "a.mkv  (1 track)",
+            "b.mkv  (1 track)",
+        ]
+        assert workspace.probe_requests == [
+            (workspace.root / "a.mkv").resolve(),
+            (workspace.root / "b.mkv").resolve(),
+            (workspace.root / "sub" / "nested.mkv").resolve(),
+        ]
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_video_tree_root_cannot_collapse_on_enter(
+    workspace: Workspace,
+) -> None:
+    """Enter on the root row leaves the tree expanded."""
+    workspace.video("a.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Move to the root and press Enter."""
+        tree = app.query_one("#video-tree", VideoTree)
+        await pilot.press("up")
+        assert tree.cursor_node is tree.root
+
+        await pilot.press("enter")
+
+        assert tree.root.is_expanded
+        assert _video_prompts(app) == ["a.mkv  (1 track)"]
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_video_tree_reuses_cached_listing_and_probes(
+    workspace: Workspace,
+) -> None:
+    """Collapsing and re-expanding a directory does not reload or re-probe it."""
+    workspace.directory("sub")
+    nested = workspace.video("sub/nested.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Expand, collapse, and re-expand the subdirectory."""
+        await pilot.press("down", "enter")
+        with anyio.fail_after(5):
+            while "nested.mkv  (1 track)" not in _video_prompts(app):
+                await pilot.pause()
+        assert workspace.probe_requests == [nested.resolve()]
+
+        await pilot.press("enter")
+        assert _video_prompts(app) == []
+
+        await pilot.press("enter")
+        assert _video_prompts(app) == ["nested.mkv  (1 track)"]
+        assert workspace.probe_requests == [nested.resolve()]
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_save_summary_mirrors_relative_paths_in_tree_preorder(
+    workspace: Workspace,
+) -> None:
+    """Changed videos from subdirectories save under mirrored paths in tree order."""
+    workspace.video("z.mkv", [workspace.stream(1, title="Z")])
+    workspace.video("a.mkv", [workspace.stream(1, title="A")])
+    workspace.directory("sub")
+    nested = workspace.video("sub/b.mkv", [workspace.stream(1, title="B")])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Change z.mkv and sub/b.mkv, then save."""
+        await pilot.press("down", "enter", "space", "enter")
+
+        await pilot.press("up", "up", "enter")
+        with anyio.fail_after(5):
+            while "b.mkv  (1 track)" not in _video_prompts(app):
+                await pilot.pause()
+        await pilot.press("down", "enter", "space", "enter")
+
+        await pilot.press("escape")
+        await pilot.click("#save")
+
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
+    assert app.return_value == (
+        f"{nested} -> reorder_subtitles_output/sub/b.mkv\n"
+        "  subtitles (in order):\n"
+        "    (none)\n"
+        "  dropped:\n"
+        "    [1] subrip eng — B\n"
+        f"{workspace.root / 'z.mkv'} -> reorder_subtitles_output/z.mkv\n"
+        "  subtitles (in order):\n"
+        "    (none)\n"
+        "  dropped:\n"
+        "    [1] subrip eng — Z"
+    )

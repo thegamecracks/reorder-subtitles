@@ -16,6 +16,7 @@ from reorder_subtitles.tui import (
     ReorderSubtitlesApp,
     SubtitleList,
     SubtitlePreview,
+    VideoTree,
 )
 from tests.integration.conftest import SampleVideos
 
@@ -26,12 +27,8 @@ SRT_KONNICHIWA = "1\n00:00:00,000 --> 00:00:01,000\nこんにちは\n\n"
 
 
 async def _load_browser(directory: Path) -> VideoBrowser:
-    """Build a browser backed by real ffprobe and probe its root videos."""
-    browser = VideoBrowser(directory, probe_subtitles)
-    listing = browser.list_directory(directory)
-    for path in listing.videos:
-        await browser.probe_video(path)
-    return browser
+    """Build a browser backed by real ffprobe."""
+    return VideoBrowser(directory, probe_subtitles)
 
 
 async def _wait_for_preview(
@@ -53,8 +50,23 @@ async def _run(
     """Run the TUI with *scenario* under a test pilot and return the app."""
     app = ReorderSubtitlesApp(browser, preview_debounce=0.0)
     async with app.run_test() as pilot:
+        await _wait_for_tree_ready(app, pilot)
         await scenario(app, pilot)
     return app
+
+
+async def _wait_for_tree_ready(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+    """Wait for the root listing and its probes to finish."""
+    tree = app.query_one("#video-tree", VideoTree)
+    with anyio.fail_after(5):
+        while tree.root.data is None or not tree.root.data.loaded:
+            await pilot.pause()
+        while True:
+            nodes = [tree.get_node_at_line(line) for line in range(tree.last_line + 1)]
+            if not any(node is not None and "(probing…" in str(node.label) for node in nodes):
+                break
+            await pilot.pause()
+        await pilot.pause()
 
 
 async def _subtitle_prompts(app: ReorderSubtitlesApp) -> list[str]:
@@ -236,11 +248,11 @@ async def test_preview_reports_missing_ffmpeg_from_real_path(
     browser = await _load_browser(staged)
     empty_bin = tmp_path / "empty-bin"
     empty_bin.mkdir()
-    monkeypatch.setenv("PATH", str(empty_bin))
     expected = "Preview unavailable: ffmpeg is required but was not found on PATH"
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Open the video and check the unavailable preview."""
+        monkeypatch.setenv("PATH", str(empty_bin))
         await pilot.press("enter")
         await pilot.pause()
         await _wait_for_preview(app, pilot, expected)
