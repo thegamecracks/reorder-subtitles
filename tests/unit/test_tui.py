@@ -217,7 +217,7 @@ def _selected_tracks(app: ReorderSubtitlesApp) -> list[int]:
 
 async def _save_from_changes_tab(pilot: Pilot) -> None:
     """Open Changes, confirm Save, and acknowledge the success prompt."""
-    await pilot.press("ctrl+tab", "enter", "enter", "enter")
+    await pilot.press("]", "enter", "enter", "enter")
 
 
 async def test_startup_focuses_video_tree_and_space_is_a_noop(
@@ -1615,7 +1615,7 @@ async def test_changes_tab_shows_live_committed_changes_and_empty_state(
         await pilot.press("enter", "space", "ctrl+down", "enter")
         await pilot.press("down", "enter", "ctrl+down", "enter")
 
-        await pilot.press("ctrl+tab")
+        await pilot.press("]")
         assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
         assert changes.text == (
             f"{first} -> reorder_subtitles_output/a.mkv\n"
@@ -1652,18 +1652,18 @@ async def test_changes_tab_switching_preserves_open_draft_and_escape_returns(
         assert subtitle_list.has_focus
         assert _selected_tracks(app) == [2]
 
-        await pilot.press("ctrl+tab")
+        await pilot.press("]")
         assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
         assert app.query_one(ChangesView).has_focus
         assert len(app.query(SubtitleList)) == 1
         assert _selected_tracks(app) == [2]
 
-        await pilot.press("ctrl+shift+tab")
+        await pilot.press("[")
         assert app.query_one("#tabs", TabbedContent).active == "browse-tab"
         assert subtitle_list.has_focus
         assert _selected_tracks(app) == [2]
 
-        await pilot.press("ctrl+tab")
+        await pilot.press("]")
         await pilot.press("escape")
 
         assert app.query_one("#tabs", TabbedContent).active == "browse-tab"
@@ -1694,7 +1694,7 @@ async def test_changes_tab_save_flow_shows_success_prompt_then_exits(
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Drop track 1, move it to the end, commit, and save from Changes."""
         await pilot.press("enter", "space", "ctrl+down", "ctrl+down", "enter")
-        await pilot.press("ctrl+tab")
+        await pilot.press("]")
 
         await pilot.press(save_key)
         assert isinstance(app.screen, SaveChangesScreen)
@@ -1731,7 +1731,7 @@ async def test_changes_tab_save_cancel_returns_focus_to_changes(
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Make a change, open the save prompt on Changes, and cancel."""
-        await pilot.press("enter", "space", "enter", "ctrl+tab")
+        await pilot.press("enter", "space", "enter", "]")
         await pilot.press("enter")
         assert isinstance(app.screen, SaveChangesScreen)
 
@@ -1767,7 +1767,7 @@ async def test_changes_tab_save_with_no_changes_notifies_instead_of_prompting(
             notifications.append((message, severity))
 
         monkeypatch.setattr(app, "notify", record)
-        await pilot.press("ctrl+tab")
+        await pilot.press("]")
 
         await pilot.press("enter")
         await pilot.press("ctrl+s")

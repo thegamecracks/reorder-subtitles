@@ -34,7 +34,7 @@ and non-video files are hidden.
 
 Tabs:
 
-- `Ctrl+Tab` / `Ctrl+Shift+Tab` — switch between the Browse and Changes tabs, or click a tab header
+- `[` / `]` — switch between the Browse and Changes tabs, or click a tab header
 - Switching tabs preserves any open subtitle draft
 
 Video tree (Browse tab):

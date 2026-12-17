@@ -24,7 +24,7 @@ Behaviour:
   track, Ctrl+Up/Ctrl+Down reorders the highlighted track (clamped at the ends,
   highlight follows the track), Enter commits the video's new state, and
   Escape reverts to the snapshot taken when the list was opened.
-- The app has Browse and Changes tabs (Ctrl+Tab / Ctrl+Shift+Tab). The
+- The app has Browse and Changes tabs (``[`` and ``]``). The
   Changes tab is a read-only live view of committed changes: affected files,
   kept tracks in order, and dropped tracks. Enter or Ctrl+S on the Changes tab
   prompts Save / Cancel; Save prints the planned output (no files are written

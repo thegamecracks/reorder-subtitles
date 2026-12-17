@@ -580,8 +580,8 @@ class ReorderSubtitlesApp(App[str | None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "request_exit", "Exit"),
         Binding("ctrl+c", "force_exit", "Exit", show=False, priority=True),
-        Binding("ctrl+tab", "next_tab", "Next tab"),
-        Binding("ctrl+shift+tab", "previous_tab", "Previous tab"),
+        Binding("]", "next_tab", "Next tab"),
+        Binding("[", "previous_tab", "Previous tab"),
     ]
     ESCAPE_TO_MINIMIZE = False  # let Escape reach app bindings
 

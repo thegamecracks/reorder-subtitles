@@ -283,7 +283,7 @@ async def test_edit_reorder_commit_and_save_summary(
         await pilot.press("ctrl+up")
         await pilot.press("enter")
         await pilot.pause()
-        await pilot.press("ctrl+tab", "enter")
+        await pilot.press("]", "enter")
 
         assert isinstance(app.screen, SaveChangesScreen)
         await pilot.press("enter")
