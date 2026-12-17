@@ -21,7 +21,9 @@
 
 ## Workflow
 
-When finishing a Python change, run `prek run -q --all-files` and `uv run pytest -q --tb=short`.
+When finishing a Python change, run `prek run -q --all-files` and `uv run pytest -q --tb=short`. Run
+the integration suite with `uv run pytest -m integration --no-cov`; it requires `ffmpeg` and
+`ffprobe` on `PATH`.
 
 To drive the TUI, run `uv run reorder-subtitles` under herdr-core. Start the app with
 `hc run --bg ...`, inspect with `hc read <t>`, and send keys with `hc keys <t> ...`.
@@ -30,10 +32,11 @@ To drive the TUI, run `uv run reorder-subtitles` under herdr-core. Start the app
 
 Test behavior through the public CLI and TUI seams only: `main` with fake
 `ffprobe_runner`/`run_app`, and `ReorderSubtitlesApp` driven with `pilot`. Pair real temp dummy
-files with fake ffprobe responses in the `Workspace` fixture; keep tests free of external
-executables. Tests may import this project's internal `_`-prefixed modules for type annotations: the
-seam rule constrains the behavior exercised, not the types referenced. See the `testing` skill for
-test design.
+files with fake ffprobe responses in the `Workspace` fixture; keep unit tests free of external
+executables. Integration tests live under `tests/integration`, run real `ffmpeg`/`ffprobe` against
+the committed samples staged by `SampleVideos`, and are selected with `-m integration`. Tests may
+import this project's internal `_`-prefixed modules for type annotations: the seam rule constrains
+the behavior exercised, not the types referenced. See the `testing` skill for test design.
 
 ## Type annotations
 

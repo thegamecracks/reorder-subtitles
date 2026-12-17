@@ -71,6 +71,16 @@ uv run ty check
 uv run pytest
 ```
 
+`uv run pytest` runs only the hermetic unit suite. Integration tests exercise real `ffmpeg` and
+`ffprobe` against the committed sample videos in `tests/integration/videos`, and are skipped when
+those tools are unavailable:
+
+```bash
+uv run pytest -m integration --no-cov
+```
+
+Regenerate the sample videos manually with `uv run python tests/integration/generate_samples.py`.
+
 The implementation is split into `_core.py` (video discovery, state, and formatting), `_editor.py`
 (subtitle draft editing), `_process.py` (external command execution and output capture),
 `_ffprobe.py` (ffprobe wire validation and subtitle probing), `_ffmpeg.py` (subtitle text
