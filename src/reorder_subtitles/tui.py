@@ -15,7 +15,17 @@ from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import Reactive
 from textual.screen import ModalScreen
-from textual.widgets import Button, DirectoryTree, Footer, Label, SelectionList, TextArea
+from textual.widget import Widget
+from textual.widgets import (
+    Button,
+    DirectoryTree,
+    Footer,
+    Label,
+    SelectionList,
+    TabbedContent,
+    TabPane,
+    TextArea,
+)
 from textual.widgets._directory_tree import DirEntry
 from textual.widgets._tree import TreeNode
 from textual.widgets.selection_list import Selection
@@ -25,6 +35,7 @@ from ._browser import (
     ProbeFailure,
     ProbeOutcome,
     VideoBrowser,
+    format_changes,
     track_label,
     video_row_prompt,
 )
@@ -236,6 +247,28 @@ class SubtitlePreview(TextArea):
         self.load_text(f"Preview unavailable: {reason}")
 
 
+class ChangesView(TextArea):
+    """Read-only, scrollable view of the committed changes."""
+
+    def __init__(self) -> None:
+        """Create an empty changes view."""
+        super().__init__(
+            "",
+            read_only=True,
+            show_cursor=False,
+            soft_wrap=True,
+            id="changes-view",
+        )
+        self.border_title = "Committed changes"
+
+    def show_text(self, text: str) -> None:
+        """Show the formatted changes or the empty-state message.
+
+        :param text: The formatted changes, or an empty string when unchanged.
+        """
+        self.load_text(text or "No changes yet")
+
+
 class SubtitleList(SelectionList[int]):
     """Subtitle editor for one video: toggle, reorder, commit, or revert."""
 
@@ -375,6 +408,14 @@ class ReorderSubtitlesApp(App[str | None]):
     theme: Reactive[str] = Reactive("ansi-dark")
 
     CSS = """
+    #tabs {
+        height: 1fr;
+    }
+
+    #browse-tab, #changes-tab {
+        height: 1fr;
+    }
+
     #main-content {
         height: 1fr;
     }
@@ -415,6 +456,11 @@ class ReorderSubtitlesApp(App[str | None]):
         border: round $accent;
     }
 
+    #changes-view {
+        height: 1fr;
+        border: round $accent;
+    }
+
     ConfirmScreen {
         align: center middle;
     }
@@ -440,6 +486,8 @@ class ReorderSubtitlesApp(App[str | None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "request_exit", "Exit"),
         Binding("ctrl+c", "force_exit", "Exit", show=False, priority=True),
+        Binding("ctrl+tab", "next_tab", "Next tab"),
+        Binding("ctrl+shift+tab", "previous_tab", "Previous tab"),
     ]
     ESCAPE_TO_MINIMIZE = False  # let Escape reach app bindings
 
@@ -463,27 +511,32 @@ class ReorderSubtitlesApp(App[str | None]):
             debounce=preview_debounce,
         )
         self._draft: SubtitleDraft | None = None
+        self._browse_focus: Widget | None = None
         self._preview_worker: Worker[None] | None = None
         self._probe_worker: Worker[None] | None = None
         self._probe_queue: asyncio.Queue[Path] = asyncio.Queue()
 
     def compose(self) -> ComposeResult:
-        """Show the video and subtitle lists on the left, preview on the right, and footer."""
-        with Horizontal(id="main-content"):
-            with Vertical(id="left-panel"):
-                yield Label(
-                    "Select a video and press Enter to edit its subtitle tracks.",
-                    id="video-title",
-                )
-                yield VideoTree(self.browser, widget_id="video-tree")
-                yield Label("", id="subtitle-title")
-                yield Vertical(id="subtitle-content")
-            yield SubtitlePreview()
+        """Show the browse and changes tabs and the footer."""
+        with TabbedContent(id="tabs"):
+            with TabPane("Browse", id="browse-tab"), Horizontal(id="main-content"):
+                with Vertical(id="left-panel"):
+                    yield Label(
+                        "Select a video and press Enter to edit its subtitle tracks.",
+                        id="video-title",
+                    )
+                    yield VideoTree(self.browser, widget_id="video-tree")
+                    yield Label("", id="subtitle-title")
+                    yield Vertical(id="subtitle-content")
+                yield SubtitlePreview()
+            with TabPane("Changes", id="changes-tab"):
+                yield ChangesView()
         yield Footer()
 
     def on_mount(self) -> None:
         """Focus the video tree and start the preview and probing workers."""
         self.query_one("#subtitle-content", Vertical).display = False
+        self._refresh_changes()
         self._video_tree().focus()
         self._preview_worker = self.run_worker(
             self._preview_loader.run(),
@@ -499,6 +552,60 @@ class ReorderSubtitlesApp(App[str | None]):
     def _video_tree(self) -> VideoTree:
         """Return the video DirectoryTree."""
         return self.query_one("#video-tree", VideoTree)
+
+    def _tabs(self) -> TabbedContent:
+        """Return the top-level tab container."""
+        return self.query_one("#tabs", TabbedContent)
+
+    def _changes_view(self) -> ChangesView:
+        """Return the changes tab's read-only view."""
+        return self.query_one("#changes-view", ChangesView)
+
+    def _refresh_changes(self) -> None:
+        """Render the current committed changes in the changes tab."""
+        self._changes_view().show_text(format_changes(self.browser.changes()))
+
+    def _switch_tab(self, pane_id: str) -> None:
+        """Activate the tab pane named *pane_id*.
+
+        :param pane_id: The ID of the pane to activate.
+        """
+        tabs = self._tabs()
+        if tabs.active == pane_id:
+            return
+        if pane_id == "changes-tab":
+            self._browse_focus = self.focused
+        tabs.active = pane_id
+
+    def action_next_tab(self) -> None:
+        """Switch to the other top-level tab."""
+        self._switch_tab(
+            "changes-tab" if self._tabs().active == "browse-tab" else "browse-tab",
+        )
+
+    def action_previous_tab(self) -> None:
+        """Switch to the other top-level tab."""
+        self._switch_tab(
+            "changes-tab" if self._tabs().active == "browse-tab" else "browse-tab",
+        )
+
+    def on_tabbed_content_tab_activated(
+        self,
+        event: TabbedContent.TabActivated,
+    ) -> None:
+        """Refresh and focus the newly activated tab's content.
+
+        :param event: The tab activated event.
+        """
+        if event.pane.id == "changes-tab":
+            self._refresh_changes()
+            self._changes_view().focus()
+        elif event.pane.id == "browse-tab":
+            focus = self._browse_focus
+            if focus is not None and focus.is_mounted:
+                focus.focus()
+            else:
+                self._video_tree().focus()
 
     def on_video_tree_loaded(self, event: VideoTreeLoaded) -> None:
         """Queue sequential probes for newly loaded videos.
@@ -633,6 +740,7 @@ class ReorderSubtitlesApp(App[str | None]):
         updated = self.browser.commit(self._draft.path, self._draft.entries)
         video_tree = self._video_tree()
         video_tree.update_video(updated.path, updated)
+        self._refresh_changes()
         await self._close_editor()
         video_tree.focus()
 
@@ -667,6 +775,9 @@ class ReorderSubtitlesApp(App[str | None]):
         """Prompt to save when there are changes, else exit immediately."""
         if isinstance(self.screen, ConfirmScreen):
             self.screen.dismiss("cancel")
+            return
+        if self._tabs().active == "changes-tab":
+            self._switch_tab("browse-tab")
             return
         if self._draft is not None:
             await self._close_editor()

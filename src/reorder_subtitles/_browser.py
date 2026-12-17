@@ -250,18 +250,27 @@ class VideoBrowser:
         :param output_dir: The directory where saved videos would be written.
         :returns: The human-readable save summary for changed videos.
         """
-        lines: list[str] = []
-        for change in self.changes(output_dir):
-            lines.append(f"{change.path} -> {change.destination}")
-            lines.append("  subtitles (in order):")
-            if change.kept:
-                lines.extend(f"    {track_label(track)}" for track in change.kept)
-            else:
-                lines.append("    (none)")
-            if change.dropped:
-                lines.append("  dropped:")
-                lines.extend(f"    {track_label(track)}" for track in change.dropped)
-        return "\n".join(lines)
+        return format_changes(self.changes(output_dir))
+
+
+def format_changes(changes: Sequence[ChangedVideo]) -> str:
+    """Format changed videos for display and the save summary.
+
+    :param changes: The changed videos in display order.
+    :returns: The human-readable summary, or an empty string if none.
+    """
+    lines: list[str] = []
+    for change in changes:
+        lines.append(f"{change.path} -> {change.destination}")
+        lines.append("  subtitles (in order):")
+        if change.kept:
+            lines.extend(f"    {track_label(track)}" for track in change.kept)
+        else:
+            lines.append("    (none)")
+        if change.dropped:
+            lines.append("  dropped:")
+            lines.extend(f"    {track_label(track)}" for track in change.dropped)
+    return "\n".join(lines)
 
 
 def _name_key(path: Path) -> tuple[str, str]:

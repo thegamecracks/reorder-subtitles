@@ -10,6 +10,7 @@ from pathlib import Path
 import anyio
 import pytest
 from textual.pilot import Pilot
+from textual.widgets import TabbedContent
 
 from reorder_subtitles import _process
 from reorder_subtitles._browser import VideoBrowser
@@ -17,6 +18,7 @@ from reorder_subtitles._ffmpeg import extract_subtitle_text
 from reorder_subtitles._ffprobe import probe_subtitles
 from reorder_subtitles._process import CommandResult, CommandRunner
 from reorder_subtitles.tui import (
+    ChangesView,
     ConfirmScreen,
     ReorderSubtitlesApp,
     SubtitleList,
@@ -1584,3 +1586,90 @@ async def test_save_summary_mirrors_relative_paths_in_tree_preorder(
         "  dropped:\n"
         "    [1] subrip eng — Z"
     )
+
+
+async def test_changes_tab_shows_live_committed_changes_and_empty_state(
+    workspace: Workspace,
+) -> None:
+    """The changes tab starts empty and lists only changed videos in tree order."""
+    first = workspace.video(
+        "a.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+    second = workspace.video(
+        "b.mkv",
+        [
+            workspace.stream(3, title="French"),
+            workspace.stream(4, title="Spanish"),
+        ],
+    )
+    workspace.video("c.mkv", [workspace.stream(5, title="Unchanged")])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Edit two videos, then inspect the changes tab."""
+        changes = app.query_one(ChangesView)
+        assert changes.text == "No changes yet"
+
+        await pilot.press("enter", "space", "ctrl+down", "enter")
+        await pilot.press("down", "enter", "ctrl+down", "enter")
+
+        await pilot.press("ctrl+tab")
+        assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
+        assert changes.text == (
+            f"{first} -> reorder_subtitles_output/a.mkv\n"
+            "  subtitles (in order):\n"
+            "    [2] subrip eng — Japanese\n"
+            "  dropped:\n"
+            "    [1] subrip eng — English\n"
+            f"{second} -> reorder_subtitles_output/b.mkv\n"
+            "  subtitles (in order):\n"
+            "    [4] subrip eng — Spanish\n"
+            "    [3] subrip eng — French"
+        )
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_changes_tab_switching_preserves_open_draft_and_escape_returns(
+    workspace: Workspace,
+) -> None:
+    """Switching tabs keeps an uncommitted draft, and Escape on Changes returns."""
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+        ],
+    )
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open a draft, switch tabs both ways, and return with Escape."""
+        await pilot.press("enter", "space")
+        subtitle_list = app.query_one(SubtitleList)
+        assert subtitle_list.has_focus
+        assert _selected_tracks(app) == [2]
+
+        await pilot.press("ctrl+tab")
+        assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
+        assert app.query_one(ChangesView).has_focus
+        assert len(app.query(SubtitleList)) == 1
+        assert _selected_tracks(app) == [2]
+
+        await pilot.press("ctrl+shift+tab")
+        assert app.query_one("#tabs", TabbedContent).active == "browse-tab"
+        assert subtitle_list.has_focus
+        assert _selected_tracks(app) == [2]
+
+        await pilot.press("ctrl+tab")
+        await pilot.press("escape")
+
+        assert app.query_one("#tabs", TabbedContent).active == "browse-tab"
+        assert subtitle_list.has_focus
+        assert _selected_tracks(app) == [2]
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
