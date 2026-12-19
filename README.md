@@ -2,14 +2,16 @@
 
 > [!CAUTION]
 >
-> Disclaimer: this is a vibe-coded project! Also a toy project cause I only plan to use this once.
+> Disclaimer: this is a vibe-coded project! Also a toy project cause I only plan
+> to use this once.
 
-A Textual TUI for reordering and toggling subtitle tracks across folders of videos.
+A Textual TUI for reordering and toggling subtitle tracks across folders of
+videos.
 
-It browses directories for `.mkv`, `.mp4`, and `.webm` files, reads each file's subtitle tracks with
-`ffprobe`, and lets you interactively change their order and decide which tracks to keep.
-Highlighting a video reveals its subtitle track selector; toggling or reordering a track commits
-immediately.
+It browses directories for `.mkv`, `.mp4`, and `.webm` files, reads each file's
+subtitle tracks with `ffprobe`, and lets you interactively change their order
+and decide which tracks to keep. Highlighting a video reveals its subtitle track
+selector; toggling or reordering a track commits immediately.
 
 ## Requirements
 
@@ -26,21 +28,22 @@ Run directly from the repository:
 uv run reorder-subtitles [DIRECTORY]
 ```
 
-`DIRECTORY` defaults to the current directory. The app browses that directory and its
-subdirectories; directories are listed and videos are probed only as you expand them. Dot-entries
-and non-video files are hidden.
+`DIRECTORY` defaults to the current directory. The app browses that directory
+and its subdirectories; directories are listed and videos are probed only as you
+expand them. Dot-entries and non-video files are hidden.
 
 ### Controls
 
 Tabs:
 
 - `[` / `]` — switch between the Browse and Changes tabs, or click a tab header
-- Switching tabs preserves the highlighted video, selector state, and previous Browse focus
+- Switching tabs preserves the highlighted video, selector state, and previous
+  Browse focus
 
 Video tree (Browse tab):
 
-- `Up` / `Down` — move between visible entries and reveal the highlighted video's subtitle track
-  selector (probing it immediately if needed)
+- `Up` / `Down` — move between visible entries and reveal the highlighted
+  video's subtitle track selector (probing it immediately if needed)
 - `Enter` on a directory — expand or collapse it
 - `Enter` on a video with tracks — focus its subtitle track selector
 - `Space` — does nothing
@@ -55,10 +58,11 @@ Subtitle track selector (Browse tab):
 - `Esc` — return focus to the video tree without reverting changes
 - Clicking a track — focus the selector and toggle that track
 
-Toggling or reordering a track commits immediately to the video collection. Leaving the selector
-retains its per-video highlighted track; returning to a previously focused track shows its cached
-preview or a placeholder until the selector is focused again. The preview is only extracted while
-the selector has focus, so browsing videos does not run `ffmpeg`.
+Toggling or reordering a track commits immediately to the video collection.
+Leaving the selector retains its per-video highlighted track; returning to a
+previously focused track shows its cached preview or a placeholder until the
+selector is focused again. The preview is only extracted while the selector has
+focus, so browsing videos does not run `ffmpeg`.
 
 Changes tab:
 
@@ -66,30 +70,35 @@ Changes tab:
 - `Enter` / `Ctrl+S` — prompt to save the committed changes
 - `Esc` — return to the Browse tab
 
-The Changes tab is read-only and updates as videos are committed. It lists only videos whose
-committed state differs from their original state, in tree order, with the files affected, kept
-subtitle tracks in order, and dropped tracks.
+The Changes tab is read-only and updates as videos are committed. It lists only
+videos whose committed state differs from their original state, in tree order,
+with the files affected, kept subtitle tracks in order, and dropped tracks.
 
-The preview pane shows the highlighted track's raw SRT text. Uncached tracks load after a short
-debounce once the selector is focused, and the subtitle text cache keeps both successful extractions
-and failures for the rest of the app run. Bitmap subtitle tracks (such as PGS or VobSub) are
-reported as unavailable rather than extracted.
+The preview pane shows the highlighted track's raw SRT text. Uncached tracks
+load after a short debounce once the selector is focused, and the subtitle text
+cache keeps both successful extractions and failures for the rest of the app
+run. Bitmap subtitle tracks (such as PGS or VobSub) are reported as unavailable
+rather than extracted.
 
 ### Saving
 
-Saving happens from the Changes tab. Pressing `Enter` or `Ctrl+S` there shows a **Save / Cancel**
-dialog when there are committed changes; with no changes, the app notifies instead.
+Saving happens from the Changes tab. Pressing `Enter` or `Ctrl+S` there shows a
+**Save / Cancel** dialog when there are committed changes; with no changes, the
+app notifies instead.
 
-- **Save** — prints the planned output under `reorder_subtitles_output/`, mirroring each changed
-  video's path relative to the browsed root, including kept tracks in order and dropped tracks; then
-  shows `Successfully saved to reorder_subtitles_output!` before exiting
+- **Save** — prints the planned output under `reorder_subtitles_output/`,
+  mirroring each changed video's path relative to the browsed root, including
+  kept tracks in order and dropped tracks; then shows
+  `Successfully saved to reorder_subtitles_output!` before exiting
 - **Cancel** — returns to the Changes tab
 
-At present **no files are written**: the Save action only prints what would be saved.
+At present **no files are written**: the Save action only prints what would be
+saved.
 
-Exiting from the Browse tab with `Esc` never offers Save. If there are committed changes, it shows a
-**Discard / Cancel** dialog with **Cancel** focused; otherwise it exits immediately. Videos whose
-final state matches the original do not count as changes.
+Exiting from the Browse tab with `Esc` never offers Save. If there are committed
+changes, it shows a **Discard / Cancel** dialog with **Cancel** focused;
+otherwise it exits immediately. Videos whose final state matches the original do
+not count as changes.
 
 ## Development
 
@@ -99,18 +108,21 @@ uv run ty check
 uv run pytest
 ```
 
-`uv run pytest` runs only the hermetic unit suite. Integration tests exercise real `ffmpeg` and
-`ffprobe` against the committed sample videos in `tests/integration/videos`, and are skipped when
-those tools are unavailable:
+`uv run pytest` runs only the hermetic unit suite. Integration tests exercise
+real `ffmpeg` and `ffprobe` against the committed sample videos in
+`tests/integration/videos`, and are skipped when those tools are unavailable:
 
 ```bash
 uv run pytest -m integration --no-cov
 ```
 
-Regenerate the sample videos manually with `uv run python tests/integration/generate_samples.py`.
+Regenerate the sample videos manually with
+`uv run python tests/integration/generate_samples.py`.
 
-The implementation is split into `_browser.py` (lazy directory browsing, probing, auto-committing
-edits, state, and formatting), `_process.py` (external command execution and output capture),
-`_ffprobe.py` (ffprobe wire validation and subtitle probing), `_ffmpeg.py` (subtitle text
-extraction), `_preview.py` (subtitle preview loading, outcomes, and cache), `_errors.py` (domain
-exceptions), `tui.py` (Textual widgets and app), and `cli.py` (argument parsing and entrypoint).
+The implementation is split into `_browser.py` (lazy directory browsing,
+probing, auto-committing edits, state, and formatting), `_process.py` (external
+command execution and output capture), `_ffprobe.py` (ffprobe wire validation
+and subtitle probing), `_ffmpeg.py` (subtitle text extraction), `_preview.py`
+(subtitle preview loading, outcomes, and cache), `_errors.py` (domain
+exceptions), `tui.py` (Textual widgets and app), and `cli.py` (argument parsing
+and entrypoint).

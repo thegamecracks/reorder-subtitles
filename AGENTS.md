@@ -22,43 +22,48 @@
 
 ## Workflow
 
-When finishing a Python change, run `prek run -q --all-files` and `uv run pytest -q --tb=short`. Run
-the integration suite with `uv run pytest -m integration --no-cov`; it requires `ffmpeg` and
-`ffprobe` on `PATH`.
+When finishing a Python change, run `prek run -q --all-files` and
+`uv run pytest -q --tb=short`. Run the integration suite with
+`uv run pytest -m integration --no-cov`; it requires `ffmpeg` and `ffprobe` on
+`PATH`.
 
-To drive the TUI, run `uv run reorder-subtitles` under herdr-core. Start the app with
-`hc run --bg ...`, inspect with `hc read <t>`, and send keys with `hc keys <t> ...`.
+To drive the TUI, run `uv run reorder-subtitles` under herdr-core. Start the app
+with `hc run --bg ...`, inspect with `hc read <t>`, and send keys with
+`hc keys <t> ...`.
 
 ## Testing
 
 ### Seams
 
 Test behavior through the public CLI and TUI seams only: `main` with fake
-`ffprobe_runner`/`run_app`, and `ReorderSubtitlesApp` driven with `pilot`. Tests may import this
-project's internal `_`-prefixed modules for type annotations: the seam rule constrains the behavior
-exercised, not the types referenced. See the `testing` skill for test design.
+`ffprobe_runner`/`run_app`, and `ReorderSubtitlesApp` driven with `pilot`. Tests
+may import this project's internal `_`-prefixed modules for type annotations:
+the seam rule constrains the behavior exercised, not the types referenced. See
+the `testing` skill for test design.
 
 ### Fixtures
 
-Pair real temp dummy files with fake ffprobe responses in the `Workspace` fixture; keep unit tests
-free of external executables. TUI test timing fixtures live in `tests/conftest.py`
-(`_fast_pilot_idle`, `_disable_textual_animations`, `_fast_process_cleanup`); check them before
-adding waits.
+Pair real temp dummy files with fake ffprobe responses in the `Workspace`
+fixture; keep unit tests free of external executables. TUI test timing fixtures
+live in `tests/conftest.py` (`_fast_pilot_idle`, `_disable_textual_animations`,
+`_fast_process_cleanup`); check them before adding waits.
 
 ### Integration tests
 
-Integration tests live under `tests/integration`, run real `ffmpeg`/`ffprobe` against the committed
-samples staged by `SampleVideos`, and are selected with `-m integration`.
+Integration tests live under `tests/integration`, run real `ffmpeg`/`ffprobe`
+against the committed samples staged by `SampleVideos`, and are selected with
+`-m integration`.
 
 ### Slow tests
 
-For slow tests, start with `uv run pytest --durations` and profile a single test with
-`uv run pyinstrument -m pytest ...` (default renderer) or time individual pilot steps; avoid
-`--show-all` and full pstats dumps.
+For slow tests, start with `uv run pytest --durations` and profile a single test
+with `uv run pyinstrument -m pytest ...` (default renderer) or time individual
+pilot steps; avoid `--show-all` and full pstats dumps.
 
 ## Type annotations
 
-Type every value with its real type, importing this project's internal modules when needed. Define
-third-party signatures with `Protocol` (structural subtyping) instead of importing a library's
-internals for type hints; use `Protocol` for poorly typehinted libraries as well. Use `object` when
-nothing is assumed of a value. Reserve `Any` for values no type can express.
+Type every value with its real type, importing this project's internal modules
+when needed. Define third-party signatures with `Protocol` (structural
+subtyping) instead of importing a library's internals for type hints; use
+`Protocol` for poorly typehinted libraries as well. Use `object` when nothing is
+assumed of a value. Reserve `Any` for values no type can express.

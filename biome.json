@@ -10,7 +10,7 @@
   },
   "formatter": {
     "indentStyle": "space",
-    "lineWidth": 100
+    "lineWidth": 80
   },
   "markdown": {
     "formatter": {
