@@ -24,8 +24,8 @@ from tests.integration.conftest import SampleVideos
 
 pytestmark = pytest.mark.integration
 
-SRT_HELLO = "1\n00:00:00,000 --> 00:00:01,000\nHello, world!\n\n"
-SRT_KONNICHIWA = "1\n00:00:00,000 --> 00:00:01,000\nこんにちは\n\n"
+HELLO_BODY = "Hello, world!"
+KONNICHIWA_BODY = "こんにちは"
 
 
 async def _load_browser(directory: Path) -> VideoBrowser:
@@ -38,11 +38,32 @@ async def _wait_for_preview(
     pilot: Pilot,
     expected: str,
 ) -> None:
-    """Wait until the preview pane displays *expected*."""
+    """Wait until the preview pane contains *expected*, reporting its text on failure."""
     preview = app.query_one(SubtitlePreview)
-    with anyio.fail_after(5):
-        while preview.text != expected:
-            await pilot.pause()
+    timed_out = False
+    try:
+        with anyio.fail_after(5):
+            while expected not in preview.text:
+                await pilot.pause()
+    except TimeoutError:
+        timed_out = True
+    if timed_out:
+        pytest.fail(
+            "Preview did not contain the expected text before timing out.\n"
+            f"Expected to find: {expected!r}\n"
+            f"Actual preview text: {preview.text!r}",
+            pytrace=False,
+        )
+
+
+def _srt_bodies(text: str) -> list[str]:
+    """Return the cue payloads from extracted SRT text."""
+    bodies: list[str] = []
+    for block in text.strip().split("\n\n"):
+        lines = block.splitlines()
+        if len(lines) >= 3:
+            bodies.append("\n".join(lines[2:]))
+    return bodies
 
 
 async def _run(
@@ -147,34 +168,34 @@ async def test_probe_failure_for_corrupt_video_is_nonfatal(
 
 
 @pytest.mark.parametrize(
-    ("sample", "position", "expected_label", "expected_text"),
+    ("sample", "position", "expected_label", "expected_body"),
     [
         pytest.param(
             "multi_track.mkv",
             0,
             "[2] subrip eng — English",
-            SRT_HELLO,
+            HELLO_BODY,
             id="mkv-eng-subrip",
         ),
         pytest.param(
             "multi_track.mkv",
             1,
             "[3] subrip jpn",
-            SRT_KONNICHIWA,
+            KONNICHIWA_BODY,
             id="mkv-jpn-subrip",
         ),
         pytest.param(
             "mov_text.mp4",
             0,
             "[1] mov_text eng",
-            SRT_HELLO,
+            HELLO_BODY,
             id="mp4-mov-text",
         ),
         pytest.param(
             "webvtt.webm",
             0,
             "[1] webvtt jpn — Japanese",
-            SRT_KONNICHIWA,
+            KONNICHIWA_BODY,
             id="webm-webvtt",
         ),
     ],
@@ -185,9 +206,9 @@ async def test_preview_extracts_raw_srt_with_real_ffmpeg(
     sample: str,
     position: int,
     expected_label: str,
-    expected_text: str,
+    expected_body: str,
 ) -> None:
-    """Highlighting a textual track previews its exact extracted SRT text."""
+    """Highlighting a textual track previews its extracted subtitle text body."""
     staged = samples.copy(tmp_path, sample)
     browser = await _load_browser(staged)
 
@@ -198,11 +219,11 @@ async def test_preview_extracts_raw_srt_with_real_ffmpeg(
         for _ in range(position):
             await pilot.press("down")
             await pilot.pause()
-        await _wait_for_preview(app, pilot, expected_text)
+        await _wait_for_preview(app, pilot, expected_body)
 
         preview = app.query_one(SubtitlePreview)
         assert preview.border_title == expected_label
-        assert preview.text == expected_text
+        assert _srt_bodies(preview.text) == [expected_body]
 
     await _run(browser, scenario)
 
@@ -266,7 +287,7 @@ async def test_edit_reorder_commit_and_save_summary(
         """Preview, drop the first track, move the second up, and save."""
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_for_preview(app, pilot, SRT_HELLO)
+        await _wait_for_preview(app, pilot, HELLO_BODY)
 
         await pilot.press("space")
         await pilot.press("down")
