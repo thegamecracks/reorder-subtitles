@@ -23,6 +23,7 @@ from textual.widgets import (
     Button,
     DirectoryTree,
     Footer,
+    Input,
     Label,
     OptionList,
     SelectionList,
@@ -39,7 +40,7 @@ from textual.widgets.selection_list import Selection
 from textual.worker import Worker, WorkerCancelled
 
 from ._browser import (
-    OUTPUT_DIR,
+    DEFAULT_DESTINATION_ROOT,
     ProbeFailure,
     ProbeOutcome,
     VideoBrowser,
@@ -266,12 +267,17 @@ class SaveRequested(Message):
     """Posted when Enter or Ctrl+S requests saving the committed changes."""
 
 
+class DestinationRootFocusRequested(Message):
+    """Posted when Tab from the changes view requests the destination input."""
+
+
 class ChangesView(TextArea):
     """Read-only, scrollable view of the committed changes."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("enter", "request_save", "Save"),
         Binding("ctrl+s", "request_save", "Save", show=False),
+        Binding("tab", "focus_destination_root", show=False),
     ]
 
     def __init__(self) -> None:
@@ -295,6 +301,46 @@ class ChangesView(TextArea):
     def action_request_save(self) -> None:
         """Tell the app to prompt for saving the committed changes."""
         self.post_message(SaveRequested())
+
+    def action_focus_destination_root(self) -> None:
+        """Ask the app to focus the destination root input."""
+        self.post_message(DestinationRootFocusRequested())
+
+
+class DestinationRootInput(Input):
+    """Input for the destination root shown above the changes view."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("ctrl+s", "request_save", "Save", show=False),
+    ]
+
+    def __init__(self, value: Path) -> None:
+        """Create the input pre-filled with *value*.
+
+        :param value: The initial destination root to display.
+        """
+        super().__init__(
+            str(value),
+            placeholder="Destination root",
+            id="destination-root",
+        )
+        self.border_title = "Destination root"
+
+    def action_request_save(self) -> None:
+        """Tell the app to prompt for saving the committed changes."""
+        self.post_message(SaveRequested())
+
+
+def parse_destination_root(value: str) -> Path:
+    """Return the destination root represented by *value*.
+
+    :param value: The raw text from the destination root input.
+    :returns: The trimmed, user-expanded path, or the default when blank.
+    """
+    text = value.strip()
+    if not text:
+        return DEFAULT_DESTINATION_ROOT
+    return Path(text).expanduser()
 
 
 class SubtitleTrackSelector(SelectionList[int]):
@@ -545,10 +591,18 @@ class SavedScreen(ModalScreen[None]):
         Binding("escape", "ok", "OK", show=False),
     ]
 
+    def __init__(self, destination_root: Path) -> None:
+        """Store the destination root shown in the saved message.
+
+        :param destination_root: The destination root the output was saved to.
+        """
+        super().__init__()
+        self._destination_root = destination_root
+
     def compose(self) -> ComposeResult:
         """Show the saved message and an OK button."""
         with Vertical(id="saved-dialog"):
-            yield Label(f"Successfully saved to {OUTPUT_DIR}!")
+            yield Label(f"Successfully saved to {self._destination_root}!")
             with Horizontal(id="saved-buttons"):
                 yield Button("OK", variant="primary", id="ok")
 
@@ -629,6 +683,11 @@ class ReorderSubtitlesApp(App[str | None]):
         color: $text-muted;
     }
 
+    #destination-root {
+        height: auto;
+        margin-bottom: 1;
+    }
+
     #changes-view {
         height: 1fr;
         border: round $accent;
@@ -707,6 +766,7 @@ class ReorderSubtitlesApp(App[str | None]):
         self._preview_worker: Worker[None] | None = None
         self._probe_worker: Worker[None] | None = None
         self._probe_queue: asyncio.Queue[Path] = asyncio.Queue()
+        self._destination_root = DEFAULT_DESTINATION_ROOT
 
     def compose(self) -> ComposeResult:
         """Show the browse and changes tabs and the footer."""
@@ -722,6 +782,7 @@ class ReorderSubtitlesApp(App[str | None]):
                     yield Vertical(id="subtitle-content")
                 yield SubtitlePreview()
             with TabPane("Changes", id="changes-tab"):
+                yield DestinationRootInput(self._destination_root)
                 yield ChangesView()
         yield Footer()
 
@@ -753,9 +814,47 @@ class ReorderSubtitlesApp(App[str | None]):
         """Return the changes tab's read-only view."""
         return self.query_one("#changes-view", ChangesView)
 
+    def _destination_root_input(self) -> DestinationRootInput:
+        """Return the destination root input above the changes view."""
+        return self.query_one("#destination-root", DestinationRootInput)
+
     def _refresh_changes(self) -> None:
         """Render the current committed changes in the changes tab."""
-        self._changes_view().show_text(format_changes(self.browser.changes()))
+        self._changes_view().show_text(
+            format_changes(self.browser.changes(self._destination_root)),
+        )
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """Apply destination root edits live to the changes view.
+
+        :param event: The input changed event.
+        """
+        if event.input.id != "destination-root":
+            return
+        self._destination_root = parse_destination_root(event.value)
+        self._refresh_changes()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Normalize the destination root input and return focus to Changes.
+
+        :param event: The input submitted event.
+        """
+        if event.input.id != "destination-root":
+            return
+        normalized = str(self._destination_root)
+        if event.value != normalized:
+            event.input.value = normalized
+        self._changes_view().focus()
+
+    def on_destination_root_focus_requested(
+        self,
+        _event: DestinationRootFocusRequested,
+    ) -> None:
+        """Focus the destination root input.
+
+        :param _event: The focus request message.
+        """
+        self._destination_root_input().focus()
 
     def _switch_tab(self, pane_id: str) -> None:
         """Activate the tab pane named *pane_id*.
@@ -1163,6 +1262,10 @@ class ReorderSubtitlesApp(App[str | None]):
 
         :param _event: The save requested message.
         """
+        self._destination_root = parse_destination_root(
+            self._destination_root_input().value,
+        )
+        self._refresh_changes()
         if not self.browser.has_changes:
             self.notify("No changes to save")
             return
@@ -1174,7 +1277,7 @@ class ReorderSubtitlesApp(App[str | None]):
         :param result: The selected modal action, or ``None`` if dismissed.
         """
         if result == "save":
-            self.push_screen(SavedScreen(), self._handle_saved)
+            self.push_screen(SavedScreen(self._destination_root), self._handle_saved)
         else:
             self._changes_view().focus()
 
@@ -1183,7 +1286,7 @@ class ReorderSubtitlesApp(App[str | None]):
 
         :param _result: The dismissed modal result.
         """
-        self.exit(self.browser.save_summary())
+        self.exit(self.browser.save_summary(self._destination_root))
 
     async def on_unmount(self) -> None:
         """Cancel in-flight preview and probe work and wait for cleanup."""
@@ -1210,6 +1313,9 @@ class ReorderSubtitlesApp(App[str | None]):
             self.screen.dismiss("cancel")
             return
         if self._tabs().active == "changes-tab":
+            if isinstance(self.focused, DestinationRootInput):
+                self._changes_view().focus()
+                return
             self._switch_tab("browse-tab")
             return
         if not self.browser.has_changes:

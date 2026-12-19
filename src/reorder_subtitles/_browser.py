@@ -13,7 +13,7 @@ from ._errors import AppError, TrackMismatchError, TrackPositionError
 from ._ffprobe import Track
 
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm"})
-OUTPUT_DIR = Path("reorder_subtitles_output")
+DEFAULT_DESTINATION_ROOT = Path("reorder_subtitles_output")
 
 ProbeSubtitles = Callable[[Path], Awaitable[Sequence[Track]]]
 
@@ -260,10 +260,13 @@ class VideoBrowser:
             for outcome in self._outcomes.values()
         )
 
-    def changes(self, output_dir: Path = OUTPUT_DIR) -> tuple[ChangedVideo, ...]:
+    def changes(
+        self,
+        destination_root: Path = DEFAULT_DESTINATION_ROOT,
+    ) -> tuple[ChangedVideo, ...]:
         """Return changed videos in tree order with their kept and dropped tracks.
 
-        :param output_dir: The directory where saved videos would be written.
+        :param destination_root: The directory that destinations mirror the root under.
         :returns: The changed videos in tree preorder.
         """
         changed: list[tuple[Path, VideoState]] = []
@@ -275,20 +278,23 @@ class VideoBrowser:
         return tuple(
             ChangedVideo(
                 path=video.path,
-                destination=output_dir / relative,
+                destination=destination_root / relative,
                 kept=tuple(entry.track for entry in video.committed if entry.checked),
                 dropped=tuple(entry.track for entry in video.committed if not entry.checked),
             )
             for relative, video in changed
         )
 
-    def save_summary(self, output_dir: Path = OUTPUT_DIR) -> str:
+    def save_summary(
+        self,
+        destination_root: Path = DEFAULT_DESTINATION_ROOT,
+    ) -> str:
         """Return the text that would be saved, without performing any I/O.
 
-        :param output_dir: The directory where saved videos would be written.
+        :param destination_root: The directory that destinations mirror the root under.
         :returns: The human-readable save summary for changed videos.
         """
-        return format_changes(self.changes(output_dir))
+        return format_changes(self.changes(destination_root))
 
 
 def format_changes(changes: Sequence[ChangedVideo]) -> str:
