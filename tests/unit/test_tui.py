@@ -10,7 +10,7 @@ from pathlib import Path
 import anyio
 import pytest
 from textual.pilot import Pilot
-from textual.widgets import Label, TabbedContent
+from textual.widgets import Input, Label, TabbedContent
 
 from reorder_subtitles import _process
 from reorder_subtitles._browser import VideoBrowser
@@ -1902,6 +1902,137 @@ async def test_changes_tab_save_with_no_changes_notifies_instead_of_prompting(
         ]
         assert not isinstance(app.screen, SaveChangesScreen)
         assert app.query_one(ChangesView).has_focus
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_destination_root_input_updates_changes_live_and_saves(
+    workspace: Workspace,
+) -> None:
+    """Editing the destination root updates destinations and the save result."""
+    movie = workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Type a custom root, submit it, then save from the changes view."""
+        await pilot.press("enter", "space", "]")
+        input_widget = app.query_one("#destination-root", Input)
+        changes = app.query_one(ChangesView)
+        assert input_widget.value == "reorder_subtitles_output"
+        assert "reorder_subtitles_output/movie.mkv" in changes.text
+
+        await pilot.press("tab")
+        assert input_widget.has_focus
+        await pilot.press("ctrl+shift+a", "backspace", "o", "u", "t")
+        assert "out/movie.mkv" in changes.text
+
+        await pilot.press("enter")
+        assert changes.has_focus
+        assert not isinstance(app.screen, SaveChangesScreen)
+
+        await pilot.press("enter")
+        assert isinstance(app.screen, SaveChangesScreen)
+        await pilot.press("enter")
+        assert isinstance(app.screen, SavedScreen)
+        message = app.screen.query_one(Label)
+        assert str(message.render()) == "Successfully saved to out!"
+        await pilot.press("enter")
+
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
+    assert app.return_value == (
+        f"{movie} -> out/movie.mkv\n"
+        "  subtitles (in order):\n"
+        "    (none)\n"
+        "  dropped:\n"
+        "    [1] subrip eng"
+    )
+
+
+async def test_destination_root_input_blank_falls_back_to_default(
+    workspace: Workspace,
+) -> None:
+    """Clearing or whitespace-only input uses the default destination root."""
+    movie = workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Clear the input, then enter only spaces."""
+        await pilot.press("enter", "space", "]")
+        changes = app.query_one(ChangesView)
+        input_widget = app.query_one("#destination-root", Input)
+        await pilot.press("tab")
+        assert input_widget.has_focus
+
+        await pilot.press("ctrl+shift+a", "backspace")
+        assert f"{movie} -> reorder_subtitles_output/movie.mkv" in changes.text
+
+        await pilot.press("space")
+        assert f"{movie} -> reorder_subtitles_output/movie.mkv" in changes.text
+
+        await pilot.press("enter")
+        assert input_widget.value == "reorder_subtitles_output"
+        assert changes.has_focus
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_destination_root_input_escape_and_ctrl_s_behavior(
+    workspace: Workspace,
+) -> None:
+    """Escape leaves the input first, and Ctrl+S saves from inside the input."""
+    movie = workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Check Escape focus handling and Ctrl+S with a typed root."""
+        await pilot.press("enter", "space", "]")
+        input_widget = app.query_one("#destination-root", Input)
+        changes = app.query_one(ChangesView)
+        await pilot.press("tab")
+        assert input_widget.has_focus
+
+        await pilot.press("escape")
+        assert changes.has_focus
+        assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
+
+        await pilot.press("escape")
+        assert app.query_one("#tabs", TabbedContent).active == "browse-tab"
+
+        await pilot.press("]")
+        await pilot.press("tab")
+        await pilot.press("ctrl+shift+a", "backspace", "a", "l", "t")
+        await pilot.press("ctrl+s")
+        assert isinstance(app.screen, SaveChangesScreen)
+        await pilot.press("enter")
+        assert isinstance(app.screen, SavedScreen)
+        message = app.screen.query_one(Label)
+        assert str(message.render()) == "Successfully saved to alt!"
+        await pilot.press("enter")
+
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario)
+    assert app.return_value is not None
+    assert f"{movie} -> alt/movie.mkv" in app.return_value
+
+
+async def test_destination_root_input_expands_home(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A leading tilde in the destination root expands to the home directory."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Type a home-relative destination root and check the destination."""
+        await pilot.press("enter", "space", "]")
+        changes = app.query_one(ChangesView)
+        await pilot.press("tab")
+        await pilot.press("ctrl+shift+a", "backspace", "~", "/", "o", "u", "t")
+        assert f"{home / 'out' / 'movie.mkv'}" in changes.text
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
