@@ -2,7 +2,7 @@
 
 Run manually from the repository root:
 
-    uv run python tests/integration/generate_samples.py
+    uv run tests/integration/generate_samples.py
 
 Requires ``ffmpeg`` on PATH with the mpeg4, aac, srt, mov_text, libvpx-vp9,
 webvtt, and pgs subtitle muxing support used below. The generated files are

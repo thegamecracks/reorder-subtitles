@@ -2,35 +2,38 @@
 
 > [!CAUTION]
 >
-> Disclaimer: this is a vibe-coded project! Also a toy project cause I only plan
-> to use this once.
+> Disclaimer: this is a vibe-coded project! Also a throwaway project cause I
+> only plan to use this once.
 
 A Textual TUI for reordering and toggling subtitle tracks across folders of
 videos.
 
-It browses directories for `.mkv`, `.mp4`, and `.webm` files, reads each file's
-subtitle tracks with `ffprobe`, and lets you interactively change their order
-and decide which tracks to keep. Highlighting a video reveals its subtitle track
-selector; toggling or reordering a track commits immediately.
+You can browse directories for `.mkv`, `.mp4`, and `.webm` files, read their
+subtitle tracks, change their order, and drop tracks.
 
 ## Requirements
 
 - Python 3.14+
-- [`uv`](https://docs.astral.sh/uv/)
 - `ffmpeg` / `ffprobe` on `PATH`
 - A terminal supported by Textual
 
-## Usage
+## Installation
 
-Run directly from the repository:
+Use [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) or
+[uv](https://docs.astral.sh/uv/) to install the CLI:
 
 ```bash
-uv run reorder-subtitles [DIRECTORY]
+pipx install git+https://github.com/thegamecracks/reorder-subtitles
+uv tool install git+https://github.com/thegamecracks/reorder-subtitles
 ```
 
-`DIRECTORY` defaults to the current directory. The app browses that directory
-and its subdirectories; directories are listed and videos are probed only as you
-expand them. Dot-entries and non-video files are hidden.
+## Usage
+
+Browse videos at a given directory (or CWD if not specified):
+
+```bash
+reorder-subtitles [DIRECTORY]
+```
 
 ### Controls
 
@@ -58,11 +61,11 @@ Subtitle track selector (Browse tab):
 - `Esc` — return focus to the video tree without reverting changes
 - Clicking a track — focus the selector and toggle that track
 
-Toggling or reordering a track commits immediately to the video collection.
-Leaving the selector retains its per-video highlighted track; returning to a
-previously focused track shows its cached preview or a placeholder until the
-selector is focused again. The preview is only extracted while the selector has
-focus, so browsing videos does not run `ffmpeg`.
+Toggling or reordering a track commits immediately to the video collection. When
+you leave the selector, it remembers the highlighted track for that video. If
+you come back to a track you've already focused, you'll see its cached preview
+or a placeholder until the selector is focused again. The preview is only
+extracted while the selector has focus, so browsing videos doesn't run `ffmpeg`.
 
 Changes tab:
 
@@ -81,21 +84,20 @@ Destination root input (Changes tab):
 - `Esc` — return focus to the changes view
 
 The Changes tab updates as videos are committed and as the destination root
-changes. It lists only videos whose committed state differs from their original
-state, in tree order, with the files affected, kept subtitle tracks in order,
-and dropped tracks.
+changes. It only lists videos whose committed state differs from their original
+state, in tree order, along with the files affected, kept subtitle tracks in
+order, and dropped tracks.
 
 The preview pane shows the highlighted track's raw SRT text. Uncached tracks
-load after a short debounce once the selector is focused, and the subtitle text
-cache keeps both successful extractions and failures for the rest of the app
-run. Bitmap subtitle tracks (such as PGS or VobSub) are reported as unavailable
-rather than extracted.
+load after a short debounce once the selector is focused. The subtitle cache
+keeps both successful extractions and failures for the rest of the app run.
+Bitmap subtitle tracks (such as PGS or VobSub) are reported as unavailable
+instead of being extracted.
 
 ### Saving
 
-Saving happens from the Changes tab. Pressing `Enter` or `Ctrl+S` there shows a
-**Save / Cancel** dialog when there are committed changes; with no changes, the
-app notifies instead.
+In the Changes tab, pressing `Enter` or `Ctrl+S` there shows a **Save / Cancel**
+dialog when there are committed changes.
 
 - **Save** — prints the planned output under the destination root (default
   `reorder_subtitles_output/`), mirroring each changed video's path relative to
@@ -103,13 +105,13 @@ app notifies instead.
   shows `Successfully saved to <destination root>!` before exiting
 - **Cancel** — returns to the Changes tab
 
-At present **no files are written**: the Save action only prints what would be
+For now, **no files are written**. The Save action only prints what would be
 saved.
 
 Exiting from the Browse tab with `Esc` never offers Save. If there are committed
 changes, it shows a **Discard / Cancel** dialog with **Cancel** focused;
-otherwise it exits immediately. Videos whose final state matches the original do
-not count as changes.
+otherwise it exits immediately. Videos whose final state matches the original
+don't count as changes.
 
 ## Development
 
@@ -119,16 +121,16 @@ uv run ty check
 uv run pytest
 ```
 
-`uv run pytest` runs only the hermetic unit suite. Integration tests exercise
-real `ffmpeg` and `ffprobe` against the committed sample videos in
-`tests/integration/videos`, and are skipped when those tools are unavailable:
+`uv run pytest` only runs unit tests by default. You can opt into integration
+tests with:
 
 ```bash
 uv run pytest -m integration --no-cov
 ```
 
-Regenerate the sample videos manually with
-`uv run python tests/integration/generate_samples.py`.
+Integration tests use `ffmpeg` and `ffprobe` with sample videos in
+`tests/integration/videos`, generated by
+`uv run tests/integration/generate_samples.py`.
 
 The implementation is split into `_browser.py` (lazy directory browsing,
 probing, auto-committing edits, state, and formatting), `_process.py` (external
