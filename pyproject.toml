@@ -12,6 +12,9 @@ license-files = ["LICENSE"]
 authors = [
     { name = "thegamecracks", email = "thegamecracks@thegamecracks.xyz" }
 ]
+classifiers = [
+    "Private :: Do Not Upload",
+]
 requires-python = ">=3.14"
 dependencies = [
     "anyio>=4.16.0",
