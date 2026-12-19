@@ -90,9 +90,13 @@ subtitle editor, subtitle list
 track's subtitle text or its loading/unavailable state. _Avoid_: subtitle pane,
 text area
 
-**Destination**: The planned output path of a **Changed video** under the output
-directory, mirroring its path relative to the **Browsed root**. _Avoid_: output
-path, preview output, dry run
+**Destination root**: The directory that **Destination** paths are anchored
+under, customizable on the Changes tab and defaulting to
+`reorder_subtitles_output`. _Avoid_: output directory, destination folder
+
+**Destination**: The planned output path of a **Changed video** under the
+**Destination root**, mirroring its path relative to the **Browsed root**.
+_Avoid_: output path, preview output, dry run
 
 **Save summary**: The human-readable plan of all **Change**s printed by Save.
 _Avoid_: output preview, save report, dry run

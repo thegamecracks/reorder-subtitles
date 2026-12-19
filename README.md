@@ -66,13 +66,24 @@ focus, so browsing videos does not run `ffmpeg`.
 
 Changes tab:
 
+- `Tab` or clicking — focus the destination root input above the changes view
 - `Up` / `Down` / `PageUp` / `PageDown` — scroll the committed changes
 - `Enter` / `Ctrl+S` — prompt to save the committed changes
 - `Esc` — return to the Browse tab
 
-The Changes tab is read-only and updates as videos are committed. It lists only
-videos whose committed state differs from their original state, in tree order,
-with the files affected, kept subtitle tracks in order, and dropped tracks.
+Destination root input (Changes tab):
+
+- Typing — updates the destination root live; relative paths are relative to the
+  current working directory and `~` expands to the home directory
+- Empty input — falls back to `reorder_subtitles_output`
+- `Enter` — apply the value and return focus to the changes view
+- `Ctrl+S` — prompt to save the committed changes
+- `Esc` — return focus to the changes view
+
+The Changes tab updates as videos are committed and as the destination root
+changes. It lists only videos whose committed state differs from their original
+state, in tree order, with the files affected, kept subtitle tracks in order,
+and dropped tracks.
 
 The preview pane shows the highlighted track's raw SRT text. Uncached tracks
 load after a short debounce once the selector is focused, and the subtitle text
@@ -86,10 +97,10 @@ Saving happens from the Changes tab. Pressing `Enter` or `Ctrl+S` there shows a
 **Save / Cancel** dialog when there are committed changes; with no changes, the
 app notifies instead.
 
-- **Save** — prints the planned output under `reorder_subtitles_output/`,
-  mirroring each changed video's path relative to the browsed root, including
-  kept tracks in order and dropped tracks; then shows
-  `Successfully saved to reorder_subtitles_output!` before exiting
+- **Save** — prints the planned output under the destination root (default
+  `reorder_subtitles_output/`), mirroring each changed video's path relative to
+  the browsed root, including kept tracks in order and dropped tracks; then
+  shows `Successfully saved to <destination root>!` before exiting
 - **Cancel** — returns to the Changes tab
 
 At present **no files are written**: the Save action only prints what would be
