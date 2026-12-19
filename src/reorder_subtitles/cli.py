@@ -1,43 +1,17 @@
 """Interactively reorder and toggle subtitle tracks across folders of videos.
 
-Usage:
-    uv run reorder-subtitles [DIRECTORY]
+Usage and controls are documented in the README. Subtitle tracks are discovered
+with ``ffprobe`` (installed alongside ``ffmpeg``). Supported video files are
+``.mkv``, ``.mp4``, or ``.webm`` (case-insensitive).
 
-DIRECTORY defaults to the current directory. The app browses it and its
-subdirectories. Supported video files (``.mkv``, ``.mp4``, or ``.webm``,
-case-insensitive) are listed as directories are expanded, and dot-entries and
-non-video files are hidden. Subtitle tracks are discovered with ``ffprobe``
-(installed alongside ``ffmpeg``).
-
-Behaviour:
-- The first DirectoryTree shows visible directories and videos. Videos are
-  probed lazily as their directory loads; a failed probe is marked
+Implementation details not covered in the README:
+- Videos are probed lazily as their directory loads; a failed probe is marked
   "(probe failed)", and videos without subtitle tracks are marked
-  "(no subtitle tracks)". Highlighting a video reveals its subtitle track
-  selector, or an inline probing/failure/no-tracks status.
-- Enter on a directory expands or collapses it. Enter on a video with tracks
-  focuses its subtitle track selector beneath the tree. Tracks are labelled
-  ``[stream_index] codec language — title`` and all start checked (checked means
-  "keep in output").
-- In the subtitle track selector: Up/Down or hovering while focused highlights a
-  track and previews its raw SRT text in a read-only pane, extracted with ffmpeg
-  after a short debounce and cached for the app run (including failures). Space
-  toggles a track and Ctrl+Up/Ctrl+Down reorders the highlighted track (clamped
-  at the ends, highlight follows the track); both commit immediately. Escape
-  returns focus to the tree without reverting.
-- The app has Browse and Changes tabs (``[`` and ``]``). The
-  Changes tab is a read-only live view of committed changes: affected files,
-  kept tracks in order, and dropped tracks. Enter or Ctrl+S on the Changes tab
-  prompts Save / Cancel; Save prints the planned output (no files are written
-  yet), mirroring changed videos' paths relative to the root under
-  ``reorder_subtitles_output/``, shows a success prompt, and exits. Cancel
-  returns to the Changes tab. With no changes, Enter or Ctrl+S notifies
-  instead.
-- Escape on the Changes tab returns to Browse. Escape on Browse prompts
-  Discard / Cancel with Cancel focused when committed changes exist; otherwise
-  it exits immediately.
-- Ctrl+C exits immediately and discards all changes, including any confirmation
-  modal.
+  "(no subtitle tracks)".
+- Tracks are labelled ``[stream_index] codec language — title`` and all start
+  checked (checked means "keep in output").
+- Reordering is clamped at the ends and the highlight follows the track.
+- Ctrl+C discards all changes, including any confirmation modal.
 - Changed videos are marked with ``*`` in the video tree.
 """
 
