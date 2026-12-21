@@ -17,7 +17,7 @@ from reorder_subtitles._browser import ChangedVideo, VideoBrowser
 from reorder_subtitles._ffmpeg import extract_subtitle_text
 from reorder_subtitles._ffprobe import probe_subtitles
 from reorder_subtitles._process import CommandResult, CommandRunner
-from reorder_subtitles._save import SaveSession, VideoSaver, save_video
+from reorder_subtitles._save import SaveRun, VideoSaver, save_video
 from reorder_subtitles.tui import (
     CanceledScreen,
     ChangesView,
@@ -159,7 +159,7 @@ async def _run(
     save_video: VideoSaver = _noop_saver,
 ) -> ReorderSubtitlesApp:
     """Run the TUI with *scenario* under a test pilot and return the app."""
-    factory = partial(SaveSession, save_video=save_video)
+    factory = partial(SaveRun, save_video=save_video)
     if extractor is None:
         app = ReorderSubtitlesApp(
             browser,

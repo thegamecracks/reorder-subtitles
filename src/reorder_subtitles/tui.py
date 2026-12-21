@@ -62,7 +62,7 @@ from ._preview import (
     SubtitleTextLoaded,
     SubtitleTextOutcome,
 )
-from ._save import SaveFailure, SaveOutcome, SaveSession, SaveState
+from ._save import SaveFailure, SaveOutcome, SaveRun, SaveState
 
 
 class VideoTreeLoaded(Message):
@@ -979,14 +979,14 @@ class ReorderSubtitlesApp(App[str | None]):
         *,
         extractor: SubtitleExtractor = extract_subtitle_text,
         preview_debounce: float = 0.15,
-        save_session_factory: Callable[..., SaveSession] = SaveSession,
+        save_session_factory: Callable[..., SaveRun] = SaveRun,
     ) -> None:
         """Store the video browser, extractor, preview delay, and save factory.
 
         :param browser: The video browser to display and edit.
         :param extractor: The async callable that extracts subtitle text.
         :param preview_debounce: Seconds to wait before extracting uncached text.
-        :param save_session_factory: The callable that builds a save session.
+        :param save_session_factory: The callable that builds a Save run.
         """
         super().__init__()
         self.browser = browser
@@ -1004,7 +1004,7 @@ class ReorderSubtitlesApp(App[str | None]):
         self._probe_queue: asyncio.Queue[Path] = asyncio.Queue()
         self._destination_root = DEFAULT_DESTINATION_ROOT
         self._save_worker: Worker[None] | None = None
-        self._save_session: SaveSession | None = None
+        self._save_run: SaveRun | None = None
         self._save_focus: Widget | None = None
 
     def compose(self) -> ComposeResult:
@@ -1509,34 +1509,35 @@ class ReorderSubtitlesApp(App[str | None]):
         if not self.browser.has_changes:
             self.notify("No changes to save")
             return
-        conflicts = sum(
-            change.destination.exists() for change in self.browser.changes(self._destination_root)
+        run = self._save_session_factory(
+            self.browser.changes(self._destination_root),
         )
         if self.focused is None:
             self._changes_view().focus()
         self._save_focus = self.focused
         self.push_screen(
-            SaveChangesScreen(conflicts),
-            self._handle_save_confirm,
+            SaveChangesScreen(run.conflict_count),
+            lambda result: self._handle_save_confirm(run, result),
         )
 
-    def _handle_save_confirm(self, result: SaveChoice | None) -> None:
+    def _handle_save_confirm(
+        self,
+        run: SaveRun,
+        result: SaveChoice | None,
+    ) -> None:
         """Start saving on confirmation or return to Changes on Cancel.
 
+        :param run: The Save run prepared for this snapshot.
         :param result: The selected modal action, or ``None`` if dismissed.
         """
         if result not in ("save", "overwrite", "skip"):
             return
-        session = self._save_session_factory(
-            self.browser.changes(self._destination_root),
-            overwrite_existing=result != "skip",
-        )
-        if session.work_total == 0:
+        if run.prepare(overwrite_existing=result != "skip") == 0:
             self.notify("No files to save")
             return
-        self._save_session = session
+        self._save_run = run
         self.push_screen(
-            SaveProgressScreen(session.work_total, session.request_cancel),
+            SaveProgressScreen(run.work_total, run.request_cancel),
         )
 
     def on_save_progress_ready(self, _event: SaveProgressReady) -> None:
@@ -1544,22 +1545,22 @@ class ReorderSubtitlesApp(App[str | None]):
 
         :param _event: The progress-ready message.
         """
-        session = self._save_session
-        if session is None:
+        run = self._save_run
+        if run is None:
             return
         self._save_worker = self.run_worker(
-            self._run_save(session),
+            self._run_save(run),
             name="save",
             group="save",
         )
 
-    async def _run_save(self, session: SaveSession) -> None:
-        """Run the save session and present its final screen.
+    async def _run_save(self, run: SaveRun) -> None:
+        """Run the Save run and present its final screen.
 
-        :param session: The save session to run.
+        :param run: The Save run to execute.
         """
-        outcome = await session.run(self._on_save_state)
-        await self._finish_save(session, outcome)
+        outcome = await run.run(self._on_save_state)
+        await self._finish_save(run, outcome)
 
     def _on_save_state(self, state: SaveState) -> None:
         """Render a save state snapshot and open the error modal on failure.
@@ -1575,29 +1576,29 @@ class ReorderSubtitlesApp(App[str | None]):
             )
 
     def _handle_save_error(self, decision: SaveErrorChoice | None) -> None:
-        """Forward the failure modal choice to the save session.
+        """Forward the failure modal choice to the Save run.
 
         :param decision: The selected failure action, or ``None`` if dismissed.
         """
-        session = self._save_session
-        if session is None:
+        run = self._save_run
+        if run is None:
             return
         if decision == "retry":
-            session.retry()
+            run.retry()
         elif decision == "skip":
-            session.skip()
+            run.skip()
         else:
-            session.abort()
+            run.abort()
 
     async def _finish_save(
         self,
-        session: SaveSession,
+        run: SaveRun,
         outcome: SaveOutcome,
     ) -> None:
         """Replace the progress modal with the outcome screen.
 
-        :param session: The finished save session.
-        :param outcome: The session's final outcome.
+        :param run: The finished Save run.
+        :param outcome: The Save run's final outcome.
         """
         if isinstance(self.screen, SaveErrorScreen):
             await self.pop_screen()
@@ -1605,7 +1606,7 @@ class ReorderSubtitlesApp(App[str | None]):
             await self.pop_screen()
         if outcome is SaveOutcome.COMPLETED:
             self.push_screen(
-                SavedScreen(self._destination_root, session.state.skipped),
+                SavedScreen(self._destination_root, run.state.skipped),
                 self._handle_saved,
             )
         elif outcome is SaveOutcome.CANCELLED:

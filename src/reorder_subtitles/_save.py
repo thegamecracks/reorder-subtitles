@@ -116,38 +116,30 @@ def _ffmpeg_command(change: ChangedVideo, output: Path) -> list[str]:
     return command
 
 
-class SaveSession:
-    """Stateful sequential save run over a sequence of changed videos."""
+class SaveRun:
+    """Sequential save run over a snapshot of changed videos."""
 
     def __init__(
         self,
         changes: Sequence[ChangedVideo],
         *,
         save_video: VideoSaver = save_video,
-        overwrite_existing: bool,
     ) -> None:
-        """Prepare the work list, filtering existing destinations in skip mode.
+        """Store the change snapshot and the callable that writes one video.
 
         :param changes: The changed videos to save.
         :param save_video: The async callable that writes one changed video.
-        :param overwrite_existing: Whether existing destinations are overwritten.
         """
         self._save_video = save_video
-        self._skip_existing = not overwrite_existing
-        work: list[ChangedVideo] = []
-        skipped = 0
-        for change in changes:
-            if self._skip_existing and change.destination.exists():
-                skipped += 1
-            else:
-                work.append(change)
-        self._work = tuple(work)
+        self._changes = tuple(changes)
+        self._skip_existing = False
+        self._work: tuple[ChangedVideo, ...] = ()
         self._state = SaveState(
             current=None,
             position=0,
-            total=len(self._work),
+            total=0,
             processed=0,
-            skipped=skipped,
+            skipped=0,
             failure=None,
             cancelling=False,
         )
@@ -159,6 +151,11 @@ class SaveSession:
         self._on_state: StateListener | None = None
 
     @property
+    def conflict_count(self) -> int:
+        """Return how many destinations already exist on disk."""
+        return sum(1 for change in self._changes if change.destination.exists())
+
+    @property
     def state(self) -> SaveState:
         """Return the current progress snapshot."""
         return self._state
@@ -166,6 +163,28 @@ class SaveSession:
     @property
     def work_total(self) -> int:
         """Return the number of videos to write after upfront filtering."""
+        return len(self._work)
+
+    def prepare(self, *, overwrite_existing: bool) -> int:
+        """Apply the overwrite or skip policy and return the pending work count.
+
+        :param overwrite_existing: Whether existing destinations are overwritten.
+        :returns: The number of changed videos left to write.
+        """
+        self._skip_existing = not overwrite_existing
+        work: list[ChangedVideo] = []
+        skipped = 0
+        for change in self._changes:
+            if self._skip_existing and change.destination.exists():
+                skipped += 1
+            else:
+                work.append(change)
+        self._work = tuple(work)
+        self._state = replace(
+            self._state,
+            total=len(self._work),
+            skipped=skipped,
+        )
         return len(self._work)
 
     async def run(self, on_state: StateListener) -> SaveOutcome:
