@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,6 +85,7 @@ class ProbeFailure:
 
 
 ProbeOutcome = VideoState | ProbeFailure
+ProbeListener = Callable[[Path, ProbeOutcome], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,13 @@ class VideoBrowser:
         self._listings: dict[Path, DirectoryListing] = {}
         self._outcomes: dict[Path, ProbeOutcome] = {}
         self._probe_locks: dict[Path, anyio.Lock] = {}
+        self._queued_probes: deque[Path] = deque()
+        self._queued_probe_set: set[Path] = set()
+        self._urgent_probes: deque[Path] = deque()
+        self._urgent_probe_set: set[Path] = set()
+        self._in_flight: set[Path] = set()
+        self._queue_wakeup = anyio.Event()
+        self._urgent_wakeup = anyio.Event()
 
     def display_path(self, path: Path) -> Path:
         """Return *path* in the same relative or absolute form as the root.
@@ -168,30 +176,125 @@ class VideoBrowser:
         """
         return self._outcomes.get(path.resolve())
 
-    async def probe_video(self, path: Path) -> ProbeOutcome:
-        """Probe *path* once and return its cached outcome.
+    def queue_probes(self, paths: Sequence[Path]) -> None:
+        """Queue videos for sequential background probing in order.
+
+        :param paths: The video paths to probe lazily.
+        """
+        added = False
+        for path in paths:
+            if path in self._queued_probe_set:
+                continue
+            self._queued_probe_set.add(path)
+            self._queued_probes.append(path)
+            added = True
+        if added:
+            self._queue_wakeup.set()
+
+    def probe_now(self, path: Path) -> None:
+        """Request an immediate probe that can run alongside background probes.
+
+        :param path: The video path to probe immediately.
+        """
+        if path in self._in_flight or path in self._urgent_probe_set:
+            return
+        self._urgent_probe_set.add(path)
+        self._urgent_probes.append(path)
+        self._urgent_wakeup.set()
+
+    async def run(self, on_outcome: ProbeListener) -> None:
+        """Process queued and immediate probes until cancelled.
+
+        :param on_outcome: Called with each newly completed probe outcome.
+        """
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(self._run_queued_probes, on_outcome)
+            task_group.start_soon(self._run_urgent_probes, on_outcome)
+
+    async def _run_queued_probes(self, on_outcome: ProbeListener) -> None:
+        """Probe queued videos sequentially in FIFO order.
+
+        :param on_outcome: Called with each newly completed probe outcome.
+        """
+        while True:
+            await self._queue_wakeup.wait()
+            self._queue_wakeup = anyio.Event()
+            while self._queued_probes:
+                path = self._queued_probes.popleft()
+                self._queued_probe_set.discard(path)
+                started_here = path not in self._in_flight
+                if started_here:
+                    self._in_flight.add(path)
+                try:
+                    await self._probe_and_emit(path, on_outcome)
+                finally:
+                    if started_here:
+                        self._in_flight.discard(path)
+
+    async def _run_urgent_probes(self, on_outcome: ProbeListener) -> None:
+        """Probe immediately requested videos without waiting for the queue.
+
+        :param on_outcome: Called with each newly completed probe outcome.
+        """
+        async with anyio.create_task_group() as task_group:
+            while True:
+                await self._urgent_wakeup.wait()
+                self._urgent_wakeup = anyio.Event()
+                while self._urgent_probes:
+                    path = self._urgent_probes.popleft()
+                    self._urgent_probe_set.discard(path)
+                    if path in self._in_flight:
+                        continue
+                    self._in_flight.add(path)
+                    task_group.start_soon(
+                        self._probe_urgent,
+                        path,
+                        on_outcome,
+                    )
+
+    async def _probe_urgent(
+        self,
+        path: Path,
+        on_outcome: ProbeListener,
+    ) -> None:
+        """Probe one immediately requested video and clear its in-flight state.
 
         :param path: The video path to probe.
-        :returns: The video state or probe failure for *path*.
+        :param on_outcome: Called with each newly completed probe outcome.
+        """
+        try:
+            await self._probe_and_emit(path, on_outcome)
+        finally:
+            self._in_flight.discard(path)
+
+    async def _probe_and_emit(
+        self,
+        path: Path,
+        on_outcome: ProbeListener,
+    ) -> None:
+        """Probe *path* once if uncached and emit its outcome.
+
+        :param path: The video path to probe.
+        :param on_outcome: Called with the newly completed probe outcome.
         """
         resolved = await anyio.to_thread.run_sync(path.resolve)
-        if (outcome := self._outcomes.get(resolved)) is not None:
-            return outcome
+        if resolved in self._outcomes:
+            return
         if resolved not in self._probe_locks:
             self._probe_locks[resolved] = anyio.Lock()
         async with self._probe_locks[resolved]:
-            if (outcome := self._outcomes.get(resolved)) is not None:
-                return outcome
+            if resolved in self._outcomes:
+                return
             display = self.display_path(resolved)
             try:
                 tracks = await self._probe(display)
             except AppError as exc:
-                outcome = ProbeFailure(str(exc))
+                outcome: ProbeOutcome = ProbeFailure(str(exc))
             else:
                 entries = tuple(TrackEntry(track=track, checked=True) for track in tracks)
                 outcome = VideoState(display, entries, entries)
             self._outcomes[resolved] = outcome
-            return outcome
+            await on_outcome(display, outcome)
 
     def _video_state(self, path: Path) -> tuple[Path, VideoState]:
         """Return the resolved path and probed state for *path*.

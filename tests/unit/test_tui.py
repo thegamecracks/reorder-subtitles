@@ -2244,6 +2244,60 @@ async def test_highlighted_unprobed_video_shows_inline_probing_status(
         assert app.query_one(SubtitlePreview).text == "Press Enter to load preview"
 
 
+async def test_highlighted_video_probes_immediately_and_dedupes_queued_request(
+    workspace: Workspace,
+) -> None:
+    """A highlighted video probes while an earlier queued probe is blocked."""
+    first = workspace.video("a.mkv", [workspace.stream(1, title="English")])
+    second = workspace.video("b.mkv", [workspace.stream(2, title="Japanese")])
+    started = anyio.Event()
+    release = anyio.Event()
+    started_paths: list[Path] = []
+
+    async def delayed_runner(command: Sequence[str]) -> CommandResult:
+        """Block the first queued probe until the test releases it."""
+        path = await anyio.to_thread.run_sync(Path(command[-1]).resolve)
+        started_paths.append(path)
+        if path == first.resolve():
+            started.set()
+            await release.wait()
+        return await workspace.runner(command)
+
+    browser = VideoBrowser(
+        workspace.root,
+        partial(probe_subtitles, runner=delayed_runner),
+    )
+    app = ReorderSubtitlesApp(browser, preview_debounce=0.0)
+    async with app.run_test() as pilot:
+        tree = app.query_one("#video-tree", VideoTree)
+        with anyio.fail_after(5):
+            while tree.root.data is None or not tree.root.data.loaded:
+                await pilot.pause()
+        await _wait_until(pilot, started.is_set)
+
+        await pilot.press("down")
+        await _wait_until(pilot, lambda: bool(app.query(SubtitleTrackSelector)))
+
+        selector = app.query_one(SubtitleTrackSelector)
+        assert selector.path == second
+        assert _subtitle_prompts(app) == ["[2] subrip eng — Japanese"]
+        assert _video_prompts(app) == [
+            "a.mkv  (probing…)",
+            "b.mkv  (1 track)",
+        ]
+        assert not release.is_set()
+
+        release.set()
+        await _wait_until(
+            pilot,
+            lambda: "a.mkv  (1 track)" in _video_prompts(app),
+        )
+        assert started_paths == [first.resolve(), second.resolve()]
+        assert sorted(workspace.probe_requests) == sorted(
+            [first.resolve(), second.resolve()],
+        )
+
+
 async def test_boundary_move_is_a_noop_without_preview_reload(
     workspace: Workspace,
 ) -> None:

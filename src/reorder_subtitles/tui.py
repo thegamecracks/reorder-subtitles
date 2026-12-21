@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -1001,7 +1000,7 @@ class ReorderSubtitlesApp(App[str | None]):
         self._browse_focus: Widget | None = None
         self._preview_worker: Worker[None] | None = None
         self._probe_worker: Worker[None] | None = None
-        self._probe_queue: asyncio.Queue[Path] = asyncio.Queue()
+        self._revealing_path: Path | None = None
         self._destination_root = DEFAULT_DESTINATION_ROOT
         self._save_worker: Worker[None] | None = None
         self._save_run: SaveRun | None = None
@@ -1037,7 +1036,7 @@ class ReorderSubtitlesApp(App[str | None]):
             group="preview",
         )
         self._probe_worker = self.run_worker(
-            self._probe_loop(),
+            self.browser.run(self._on_probe_outcome),
             name="probe",
             group="probe",
         )
@@ -1135,18 +1134,17 @@ class ReorderSubtitlesApp(App[str | None]):
 
         :param event: The directory-loaded message.
         """
-        for path in event.videos:
-            self._probe_queue.put_nowait(path)
+        self.browser.queue_probes(event.videos)
 
-    async def _probe_loop(self) -> None:
-        """Probe queued videos sequentially and update their tree rows."""
-        while True:
-            path = await self._probe_queue.get()
-            try:
-                outcome = await self.browser.probe_video(path)
-                self._video_tree().update_video(path, outcome)
-            finally:
-                self._probe_queue.task_done()
+    async def _on_probe_outcome(self, path: Path, outcome: ProbeOutcome) -> None:
+        """Update the tree row and any highlighted selector for a probe outcome.
+
+        :param path: The video path whose probe completed.
+        :param outcome: The completed probe outcome.
+        """
+        self._video_tree().update_video(path, outcome)
+        if self._highlighted_path == path and self._revealing_path != path:
+            await self._show_video_outcome(path, outcome)
 
     def _selector(self) -> SubtitleTrackSelector | None:
         """Return the mounted subtitle track selector, if any."""
@@ -1260,26 +1258,23 @@ class ReorderSubtitlesApp(App[str | None]):
         self._highlighted_path = path
         self._current_preview_key = None
         self._preview_loader.cancel()
-        outcome = self.browser.outcome(path)
-        if outcome is None:
+        self._revealing_path = path
+        try:
+            outcome = self.browser.outcome(path)
+            if outcome is not None:
+                await self._show_video_outcome(path, outcome)
+                return
             await self._show_status(path, "Probing subtitle tracks…")
-            self.run_worker(
-                self._probe_highlighted(path),
-                group="highlight-probe",
-                exit_on_error=False,
-            )
-            return
-        await self._show_video_outcome(path, outcome)
-
-    async def _probe_highlighted(self, path: Path) -> None:
-        """Probe a highlighted video immediately and update its display.
-
-        :param path: The highlighted video path.
-        """
-        outcome = await self.browser.probe_video(path)
-        self._video_tree().update_video(path, outcome)
-        if self._highlighted_path == path:
-            await self._show_video_outcome(path, outcome)
+            if self._highlighted_path != path:
+                return
+            outcome = self.browser.outcome(path)
+            if outcome is not None:
+                await self._show_video_outcome(path, outcome)
+            else:
+                self.browser.probe_now(path)
+        finally:
+            if self._revealing_path == path:
+                self._revealing_path = None
 
     async def on_tree_node_highlighted(
         self,
