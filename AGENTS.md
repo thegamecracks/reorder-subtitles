@@ -51,7 +51,8 @@ the `testing` skill for test design.
 Pair real temp dummy files with fake ffprobe responses in the `Workspace`
 fixture; keep unit tests free of external executables. TUI test timing fixtures
 live in `tests/conftest.py` (`_fast_pilot_idle`, `_disable_textual_animations`,
-`_fast_process_cleanup`); check them before adding waits.
+`_fast_process_cleanup`, `_skip_textual_rendering`); check them before profiling
+or adding TUI test timing work.
 
 ### Integration tests
 
@@ -61,9 +62,10 @@ against the committed samples staged by `SampleVideos`, and are selected with
 
 ### Slow tests
 
-For slow tests, start with `uv run pytest --durations` and profile a single test
-with `uv run pyinstrument -m pytest ...` (default renderer) or time individual
-pilot steps; avoid `--show-all` and full pstats dumps.
+For slow tests, start with `uv run pytest --durations --no-cov` so coverage does
+not distort timings. Pyinstrument's default renderer hides work in asyncio
+tasks, so profile Textual tests with `cProfile` or time individual pilot steps;
+avoid `--show-all` and full pstats dumps.
 
 ## Type annotations
 
