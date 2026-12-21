@@ -13,15 +13,13 @@ from textual.widgets import Button, Input, Label, TabbedContent
 from reorder_subtitles._browser import VideoBrowser
 from reorder_subtitles._ffmpeg import extract_subtitle_text
 from reorder_subtitles._ffprobe import probe_subtitles
-from reorder_subtitles.tui import (
-    ChangesView,
-    ReorderSubtitlesApp,
-    SaveChangesScreen,
-    SavedScreen,
-    SubtitlePreview,
-    SubtitleTrackSelector,
-    VideoTree,
-)
+from reorder_subtitles.tui import ReorderSubtitlesApp
+from reorder_subtitles.tui._browsing import VideoTree
+from reorder_subtitles.tui._changes import ChangesView
+from reorder_subtitles.tui._modals import SavedScreen
+from reorder_subtitles.tui._preview import SubtitlePreview
+from reorder_subtitles.tui._save import SaveChangesScreen
+from reorder_subtitles.tui._tracks import SubtitleTrackSelector
 from tests.integration.conftest import SampleVideos
 
 pytestmark = pytest.mark.integration
