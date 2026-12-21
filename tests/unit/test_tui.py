@@ -1778,7 +1778,7 @@ async def test_changes_tab_switching_preserves_selector_and_escape_returns(
 
         await pilot.press("]")
         assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
-        assert app.query_one(ChangesView).has_focus
+        assert app.focused is None
         assert len(app.query(SubtitleTrackSelector)) == 1
         assert _selected_tracks(app) == [2]
 
@@ -1855,7 +1855,7 @@ async def test_changes_tab_save_cancel_returns_focus_to_changes(
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Make a change, open the save prompt on Changes, and cancel."""
-        await pilot.press("enter", "space", "]")
+        await pilot.press("enter", "space", "]", "tab", "tab")
         await pilot.press("enter")
         assert isinstance(app.screen, SaveChangesScreen)
 
@@ -1901,7 +1901,7 @@ async def test_changes_tab_save_with_no_changes_notifies_instead_of_prompting(
             ("No changes to save", "information"),
         ]
         assert not isinstance(app.screen, SaveChangesScreen)
-        assert app.query_one(ChangesView).has_focus
+        assert app.focused is None
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
@@ -1987,12 +1987,11 @@ async def test_destination_root_input_escape_and_ctrl_s_behavior(
         """Check Escape focus handling and Ctrl+S with a typed root."""
         await pilot.press("enter", "space", "]")
         input_widget = app.query_one("#destination-root", Input)
-        changes = app.query_one(ChangesView)
         await pilot.press("tab")
         assert input_widget.has_focus
 
         await pilot.press("escape")
-        assert changes.has_focus
+        assert app.focused is None
         assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
 
         await pilot.press("escape")
@@ -2033,6 +2032,60 @@ async def test_destination_root_input_expands_home(
         await pilot.press("tab")
         await pilot.press("ctrl+shift+a", "backspace", "~", "/", "o", "u", "t")
         assert f"{home / 'out' / 'movie.mkv'}" in changes.text
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_changes_tab_starts_unfocused_and_tab_cycles_through_controls(
+    workspace: Workspace,
+) -> None:
+    """Tab from an unfocused Changes tab focuses the input, then the changes view."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Check initial focus, default Tab order, and literal brackets in input."""
+        await pilot.press("enter", "space", "]")
+        input_widget = app.query_one("#destination-root", Input)
+        changes = app.query_one(ChangesView)
+        assert app.focused is None
+
+        await pilot.press("tab")
+        assert input_widget.has_focus
+
+        await pilot.press("ctrl+shift+a", "backspace", "o", "u", "t", "[", "]")
+        assert input_widget.value == "out[]"
+        assert "out[]/movie.mkv" in changes.text
+        assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
+
+        await pilot.press("tab")
+        assert changes.has_focus
+        await pilot.press("tab")
+        assert input_widget.has_focus
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_save_cancel_from_destination_root_restores_input_focus(
+    workspace: Workspace,
+) -> None:
+    """Cancelling the save prompt restores whichever widget opened it."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open Save from the input and cancel."""
+        await pilot.press("enter", "space", "]", "tab")
+        input_widget = app.query_one("#destination-root", Input)
+        assert input_widget.has_focus
+
+        await pilot.press("ctrl+s")
+        assert isinstance(app.screen, SaveChangesScreen)
+
+        await pilot.press("escape")
+        assert not isinstance(app.screen, SaveChangesScreen)
+        assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
+        assert input_widget.has_focus
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)
