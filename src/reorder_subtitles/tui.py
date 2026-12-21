@@ -33,6 +33,7 @@ from textual.widgets import (
     Tree,
 )
 from textual.widgets._directory_tree import DirEntry
+from textual.widgets._tabbed_content import ContentTabs
 from textual.widgets._toggle_button import ToggleButton
 from textual.widgets._tree import TreeNode
 from textual.widgets.option_list import OptionDoesNotExist
@@ -267,17 +268,12 @@ class SaveRequested(Message):
     """Posted when Enter or Ctrl+S requests saving the committed changes."""
 
 
-class DestinationRootFocusRequested(Message):
-    """Posted when Tab from the changes view requests the destination input."""
-
-
 class ChangesView(TextArea):
     """Read-only, scrollable view of the committed changes."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("enter", "request_save", "Save"),
         Binding("ctrl+s", "request_save", "Save", show=False),
-        Binding("tab", "focus_destination_root", show=False),
     ]
 
     def __init__(self) -> None:
@@ -301,10 +297,6 @@ class ChangesView(TextArea):
     def action_request_save(self) -> None:
         """Tell the app to prompt for saving the committed changes."""
         self.post_message(SaveRequested())
-
-    def action_focus_destination_root(self) -> None:
-        """Ask the app to focus the destination root input."""
-        self.post_message(DestinationRootFocusRequested())
 
 
 class DestinationRootInput(Input):
@@ -737,6 +729,8 @@ class ReorderSubtitlesApp(App[str | None]):
         Binding("ctrl+c", "force_exit", "Exit", show=False, priority=True),
         Binding("]", "next_tab", "Next tab"),
         Binding("[", "previous_tab", "Previous tab"),
+        Binding("enter", "request_save", "Save", show=False),
+        Binding("ctrl+s", "request_save", "Save", show=False),
     ]
     ESCAPE_TO_MINIMIZE = False  # let Escape reach app bindings
 
@@ -789,6 +783,7 @@ class ReorderSubtitlesApp(App[str | None]):
     def on_mount(self) -> None:
         """Focus the video tree and start the preview and probing workers."""
         self.query_one("#subtitle-content", Vertical).display = False
+        self.query_one(ContentTabs).can_focus = False
         self._refresh_changes()
         self._video_tree().focus()
         self._preview_worker = self.run_worker(
@@ -835,7 +830,7 @@ class ReorderSubtitlesApp(App[str | None]):
         self._refresh_changes()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Normalize the destination root input and return focus to Changes.
+        """Normalize the destination root input and focus the next widget.
 
         :param event: The input submitted event.
         """
@@ -844,17 +839,7 @@ class ReorderSubtitlesApp(App[str | None]):
         normalized = str(self._destination_root)
         if event.value != normalized:
             event.input.value = normalized
-        self._changes_view().focus()
-
-    def on_destination_root_focus_requested(
-        self,
-        _event: DestinationRootFocusRequested,
-    ) -> None:
-        """Focus the destination root input.
-
-        :param _event: The focus request message.
-        """
-        self._destination_root_input().focus()
+        self.screen.focus_next()
 
     def _switch_tab(self, pane_id: str) -> None:
         """Activate the tab pane named *pane_id*.
@@ -890,7 +875,7 @@ class ReorderSubtitlesApp(App[str | None]):
         """
         if event.pane.id == "changes-tab":
             self._refresh_changes()
-            self._changes_view().focus()
+            self.screen.set_focus(None)
         elif event.pane.id == "browse-tab":
             focus = self._browse_focus
             if focus is not None and focus.is_mounted:
@@ -1257,6 +1242,14 @@ class ReorderSubtitlesApp(App[str | None]):
         else:
             preview.show_unavailable(label, outcome.reason)
 
+    def action_request_save(self) -> None:
+        """Request saving when the Changes tab has no focused widget."""
+        if self._tabs().active != "changes-tab":
+            return
+        if isinstance(self.screen, ModalScreen):
+            return
+        self.post_message(SaveRequested())
+
     def on_save_requested(self, _event: SaveRequested) -> None:
         """Prompt to save the committed changes, or notify when none exist.
 
@@ -1278,8 +1271,6 @@ class ReorderSubtitlesApp(App[str | None]):
         """
         if result == "save":
             self.push_screen(SavedScreen(self._destination_root), self._handle_saved)
-        else:
-            self._changes_view().focus()
 
     def _handle_saved(self, _result: None) -> None:
         """Exit with the save summary after acknowledging the success prompt.
@@ -1314,7 +1305,7 @@ class ReorderSubtitlesApp(App[str | None]):
             return
         if self._tabs().active == "changes-tab":
             if isinstance(self.focused, DestinationRootInput):
-                self._changes_view().focus()
+                self.screen.set_focus(None)
                 return
             self._switch_tab("browse-tab")
             return
