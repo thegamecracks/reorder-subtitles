@@ -39,7 +39,8 @@ reorder-subtitles [DIRECTORY]
 
 Tabs:
 
-- `[` / `]` — switch between the Browse and Changes tabs, or click a tab header
+- `[` / `]` — switch between the Browse and Changes tabs when not typing in the
+  destination root input, or click a tab header
 - Switching tabs preserves the highlighted video, selector state, and previous
   Browse focus
 
@@ -69,19 +70,24 @@ extracted while the selector has focus, so browsing videos doesn't run `ffmpeg`.
 
 Changes tab:
 
-- `Tab` or clicking — focus the destination root input above the changes view
+- Entering the tab leaves no widget focused, so `[` / `]` keep working
+- `Tab` — focus the destination root input, then the committed changes view
+- Clicking — focus the destination root input or the committed changes view
 - `Up` / `Down` / `PageUp` / `PageDown` — scroll the committed changes
-- `Enter` / `Ctrl+S` — prompt to save the committed changes
-- `Esc` — return to the Browse tab
+- `Enter` / `Ctrl+S` — prompt to save the committed changes from the input, the
+  changes view, or with no widget focused
+- `Esc` — return to the Browse tab when nothing or the changes view is focused
 
 Destination root input (Changes tab):
 
 - Typing — updates the destination root live; relative paths are relative to the
-  current working directory and `~` expands to the home directory
+  current working directory and `~` expands to the home directory; `[` and `]`
+  are typed literally
 - Empty input — falls back to `reorder_subtitles_output`
-- `Enter` — apply the value and return focus to the changes view
+- `Enter` — apply the value and focus the next widget (the changes view)
 - `Ctrl+S` — prompt to save the committed changes
-- `Esc` — return focus to the changes view
+- `Esc` — clear focus while keeping the live value; a second `Esc` returns to
+  Browse
 
 The Changes tab updates as videos are committed and as the destination root
 changes. It only lists videos whose committed state differs from their original
@@ -103,7 +109,7 @@ dialog when there are committed changes.
   `reorder_subtitles_output/`), mirroring each changed video's path relative to
   the browsed root, including kept tracks in order and dropped tracks; then
   shows `Successfully saved to <destination root>!` before exiting
-- **Cancel** — returns to the Changes tab
+- **Cancel** — returns to the Changes tab and restores the previous focus
 
 For now, **no files are written**. The Save action only prints what would be
 saved.
