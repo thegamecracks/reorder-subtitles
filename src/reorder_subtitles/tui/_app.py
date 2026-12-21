@@ -445,7 +445,7 @@ class ReorderSubtitlesApp(App[str | None]):
             content = self.query_one("#subtitle-content", Vertical)
             content.display = True
             self.query_one("#subtitle-title", Label).update(
-                f"Subtitles — {outcome.label}  (Space toggle · Ctrl+↑/↓ reorder · Esc back)",
+                f"Subtitles — {outcome.label}  (Space/Enter toggle · Ctrl+↑/↓ reorder · Esc back)",
             )
             selector = SubtitleTrackSelector(outcome)
             await content.mount(selector)

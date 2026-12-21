@@ -57,7 +57,7 @@ Video tree (Browse tab):
 Subtitle track selector (Browse tab):
 
 - `Up` / `Down` or hover — highlight a track and preview its subtitle text
-- `Space` — toggle whether the highlighted track is kept
+- `Space` / `Enter` — toggle whether the highlighted track is kept
 - `Ctrl+Up` / `Ctrl+Down` — reorder the highlighted track
 - `Esc` — return focus to the video tree without reverting changes
 - Clicking a track — focus the selector and toggle that track

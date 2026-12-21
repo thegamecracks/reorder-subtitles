@@ -310,3 +310,57 @@ async def test_boundary_move_is_a_noop_without_preview_reload(
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario, extractor=workspace.extractor)
+
+
+async def test_enter_toggles_highlighted_track_after_navigation(
+    workspace: Workspace,
+) -> None:
+    """Enter toggles the highlighted track while arrow keys navigate tracks."""
+    workspace.video(
+        "movie.mkv",
+        [
+            workspace.stream(1, title="English"),
+            workspace.stream(2, title="Japanese"),
+            workspace.stream(3, title="French"),
+        ],
+    )
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Navigate with keys and toggle tracks with Enter at each position."""
+        await pilot.press("enter")
+        selector = app.query_one(SubtitleTrackSelector)
+        assert selector.has_focus
+        assert selector.highlighted == 0
+
+        await pilot.press("enter")
+        assert _selected_tracks(app) == [2, 3]
+        assert _video_prompts(app) == ["movie.mkv  (3 tracks) *"]
+
+        await pilot.press("down", "enter")
+        assert selector.highlighted == 1
+        assert _selected_tracks(app) == [3]
+        assert _video_prompts(app) == ["movie.mkv  (3 tracks) *"]
+
+        await pilot.press("up", "enter")
+        assert selector.highlighted == 0
+        assert _selected_tracks(app) == [1, 3]
+
+        await pilot.press("ctrl+down")
+        assert selector.highlighted == 1
+        assert _subtitle_prompts(app) == [
+            "[2] subrip eng — Japanese",
+            "[1] subrip eng — English",
+            "[3] subrip eng — French",
+        ]
+
+        await pilot.press("enter")
+        assert selector.highlighted == 1
+        assert _selected_tracks(app) == [3]
+        assert _subtitle_prompts(app) == [
+            "[2] subrip eng — Japanese",
+            "[1] subrip eng — English",
+            "[3] subrip eng — French",
+        ]
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)

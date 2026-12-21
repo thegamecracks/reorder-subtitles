@@ -25,7 +25,7 @@ class TrackSelectorLeft(Message):
 
 
 class TrackToggled(Message):
-    """Posted when Space toggles the highlighted track."""
+    """Posted when Space or Enter toggles the highlighted track."""
 
     def __init__(self, position: int) -> None:
         """Store the position of the track to toggle.
@@ -98,10 +98,10 @@ class SubtitleTrackSelector(SelectionList[int]):
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("space", "toggle_track", "Toggle"),
+        Binding("enter", "toggle_track", "Toggle", show=False),
         Binding("ctrl+up", "move_up", "Move Up"),
         Binding("ctrl+down", "move_down", "Move Down"),
         Binding("escape", "leave", "Back"),
-        Binding("enter", "noop", show=False),
     ]
 
     def __init__(self, state: VideoState) -> None:
@@ -263,6 +263,3 @@ class SubtitleTrackSelector(SelectionList[int]):
     def action_leave(self) -> None:
         """Tell the app to leave the selector."""
         self.post_message(TrackSelectorLeft())
-
-    def action_noop(self) -> None:
-        """Ignore Enter inside the selector."""
