@@ -10,7 +10,7 @@ from pathlib import Path
 import anyio
 import pytest
 from textual.pilot import Pilot
-from textual.widgets import Input, Label, TabbedContent
+from textual.widgets import Button, Input, Label, TabbedContent
 
 from reorder_subtitles import _process
 from reorder_subtitles._browser import VideoBrowser
@@ -2275,6 +2275,69 @@ async def test_changes_tab_marks_existing_destinations_with_star(
         existing.touch()
         await pilot.press("[", "]")
         assert f"{workspace.root / 'b.mkv'} -> {existing} *\n" in changes.text
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_save_prompt_offers_overwrite_and_skip_for_existing_destinations(
+    workspace: Workspace,
+) -> None:
+    """Conflicting destinations replace Save with overwrite/skip choices."""
+    workspace.video("a.mkv", [workspace.stream(1)])
+    workspace.video("b.mkv", [workspace.stream(2)])
+    out = workspace.root / "out"
+    (out / "a.mkv").parent.mkdir(parents=True)
+    (out / "a.mkv").touch()
+    (out / "b.mkv").touch()
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open Save after changes were refreshed before the conflicts existed."""
+        await pilot.press("enter", "space", "escape")
+        await pilot.press("down", "enter", "space", "escape")
+        await pilot.press("]")
+        app.query_one("#destination-root", Input).value = str(out)
+        await pilot.pause()
+
+        await pilot.press("enter")
+        assert isinstance(app.screen, SaveChangesScreen)
+        labels = [str(label.render()) for label in app.screen.query(Label)]
+        assert labels == ["2 destination files already exist."]
+        assert app.screen.query_one("#overwrite", Button).has_focus
+        assert app.screen.query_one("#skip", Button).label.plain == "Skip existing"
+        assert app.screen.query_one("#cancel", Button).label.plain == "Cancel"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, SaveChangesScreen)
+        assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_save_prompt_detects_conflicts_created_after_changes_refresh(
+    workspace: Workspace,
+) -> None:
+    """Pressing Save re-checks the filesystem instead of trusting stale markers."""
+    workspace.video("a.mkv", [workspace.stream(1)])
+    out = workspace.root / "out"
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Refresh changes with no output file, create it, then open Save."""
+        await pilot.press("enter", "space", "escape")
+        await pilot.press("]")
+        app.query_one("#destination-root", Input).value = str(out)
+        await pilot.pause()
+        assert " *" not in app.query_one(ChangesView).text
+
+        (out / "a.mkv").parent.mkdir(parents=True, exist_ok=True)
+        (out / "a.mkv").touch()
+        await pilot.press("enter")
+
+        assert isinstance(app.screen, SaveChangesScreen)
+        label = app.screen.query_one(Label)
+        assert str(label.render()) == "1 destination file already exists."
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario)

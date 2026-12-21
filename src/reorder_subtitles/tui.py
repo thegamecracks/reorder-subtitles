@@ -543,24 +543,47 @@ class ConfirmScreen(ModalScreen[Literal["discard", "cancel"]]):
         self.dismiss("cancel")
 
 
-class SaveChangesScreen(ModalScreen[Literal["save", "cancel"]]):
+SaveChoice = Literal["save", "overwrite", "skip", "cancel"]
+
+
+class SaveChangesScreen(ModalScreen[SaveChoice]):
     """Modal asking whether to save the committed changes."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "cancel", "Cancel", show=False),
     ]
 
+    def __init__(self, conflict_count: int = 0) -> None:
+        """Store how many destinations already exist.
+
+        :param conflict_count: The number of destinations that would be overwritten.
+        """
+        super().__init__()
+        self._conflict_count = conflict_count
+
     def compose(self) -> ComposeResult:
-        """Lay out the prompt and the Save/Cancel choices."""
+        """Lay out the prompt and the Save/Cancel or conflict choices."""
         with Vertical(id="save-dialog"):
-            yield Label("Save the reordered subtitles?")
-            with Horizontal(id="save-buttons"):
-                yield Button("Save", variant="primary", id="save")
-                yield Button("Cancel", id="cancel")
+            if self._conflict_count:
+                noun = "file" if self._conflict_count == 1 else "files"
+                verb = "exists" if self._conflict_count == 1 else "exist"
+                yield Label(
+                    f"{self._conflict_count} destination {noun} already {verb}.",
+                )
+                with Horizontal(id="save-buttons"):
+                    yield Button("Overwrite all", variant="primary", id="overwrite")
+                    yield Button("Skip existing", id="skip")
+                    yield Button("Cancel", id="cancel")
+            else:
+                yield Label("Save the reordered subtitles?")
+                with Horizontal(id="save-buttons"):
+                    yield Button("Save", variant="primary", id="save")
+                    yield Button("Cancel", id="cancel")
 
     def on_mount(self) -> None:
-        """Focus Save so Enter confirms the default choice."""
-        self.query_one("#save", Button).focus()
+        """Focus the default confirmation choice."""
+        default_id = "overwrite" if self._conflict_count else "save"
+        self.query_one(f"#{default_id}", Button).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Dismiss with the pressed button's id.
@@ -568,11 +591,11 @@ class SaveChangesScreen(ModalScreen[Literal["save", "cancel"]]):
         :param event: The button pressed event.
         """
         button_id = event.button.id
-        if button_id in ("save", "cancel"):
+        if button_id in ("save", "overwrite", "skip", "cancel"):
             self.dismiss(button_id)
 
     def action_cancel(self) -> None:
-        """Dismiss as Cancel."""
+        """Dismiss as Cancel after the Escape key event finishes."""
         self.dismiss("cancel")
 
 
@@ -1264,14 +1287,22 @@ class ReorderSubtitlesApp(App[str | None]):
         if not self.browser.has_changes:
             self.notify("No changes to save")
             return
-        self.push_screen(SaveChangesScreen(), self._handle_save_confirm)
+        conflicts = sum(
+            change.destination.exists() for change in self.browser.changes(self._destination_root)
+        )
+        if self.focused is None:
+            self._changes_view().focus()
+        self.push_screen(
+            SaveChangesScreen(conflicts),
+            self._handle_save_confirm,
+        )
 
-    def _handle_save_confirm(self, result: Literal["save", "cancel"] | None) -> None:
+    def _handle_save_confirm(self, result: SaveChoice | None) -> None:
         """Open the success prompt on Save or refocus Changes on Cancel.
 
         :param result: The selected modal action, or ``None`` if dismissed.
         """
-        if result == "save":
+        if result in ("save", "overwrite", "skip"):
             self.push_screen(SavedScreen(self._destination_root), self._handle_saved)
 
     def _handle_saved(self, _result: None) -> None:
