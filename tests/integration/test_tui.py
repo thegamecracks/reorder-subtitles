@@ -8,11 +8,13 @@ from pathlib import Path
 import anyio
 import pytest
 from textual.pilot import Pilot
-from textual.widgets import Label
+from textual.widgets import Button, Input, Label, TabbedContent
 
 from reorder_subtitles._browser import VideoBrowser
+from reorder_subtitles._ffmpeg import extract_subtitle_text
 from reorder_subtitles._ffprobe import probe_subtitles
 from reorder_subtitles.tui import (
+    ChangesView,
     ReorderSubtitlesApp,
     SaveChangesScreen,
     SavedScreen,
@@ -96,6 +98,13 @@ async def _subtitle_prompts(app: ReorderSubtitlesApp) -> list[str]:
     """Return the visible subtitle-list prompts."""
     subtitle_list = app.query_one(SubtitleTrackSelector)
     return [str(option.prompt) for option in subtitle_list.options]
+
+
+async def _wait_until(pilot: Pilot, predicate: Callable[[], bool]) -> None:
+    """Pause until *predicate* is true, failing after five seconds."""
+    with anyio.fail_after(5):
+        while not predicate():
+            await pilot.pause()
 
 
 @pytest.mark.parametrize(
@@ -275,13 +284,14 @@ async def test_preview_reports_missing_ffmpeg_from_real_path(
     await _run(browser, scenario)
 
 
-async def test_edit_reorder_commit_and_save_summary(
+async def test_edit_reorder_commit_and_save_writes_real_output(
     samples: SampleVideos,
     tmp_path: Path,
 ) -> None:
-    """A pilot session edits real tracks and returns the exact save summary."""
+    """A pilot session edits real tracks and writes the reordered output file."""
     staged = samples.copy(tmp_path, "multi_track.mkv")
     browser = await _load_browser(staged)
+    destination = tmp_path / "out" / "multi_track.mkv"
 
     async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
         """Preview, drop the first track, move the second up, and save."""
@@ -293,18 +303,104 @@ async def test_edit_reorder_commit_and_save_summary(
         await pilot.press("down")
         await pilot.press("ctrl+up")
         await pilot.pause()
-        await pilot.press("]", "enter")
+        await pilot.press("]")
+        app.query_one("#destination-root", Input).value = str(tmp_path / "out")
+        await pilot.pause()
+        await pilot.press("enter")
 
         assert isinstance(app.screen, SaveChangesScreen)
         await pilot.press("enter")
-        assert isinstance(app.screen, SavedScreen)
+        await _wait_until(pilot, lambda: isinstance(app.screen, SavedScreen))
         await pilot.press("enter")
 
     app = await _run(browser, scenario)
-    assert app.return_value == (
-        f"{staged / 'multi_track.mkv'} -> reorder_subtitles_output/multi_track.mkv\n"
-        "  subtitles (in order):\n"
-        "    [3] subrip jpn\n"
-        "  dropped:\n"
-        "    [2] subrip eng — English"
-    )
+    assert app.return_value is None
+    assert destination.is_file()
+    assert list(destination.parent.glob(".multi_track.*")) == []
+
+    tracks = await probe_subtitles(destination)
+    assert len(tracks) == 1
+    assert tracks[0].codec_name == "subrip"
+    assert tracks[0].language_code == "jpn"
+    text = await extract_subtitle_text(destination, tracks[0].index)
+    assert KONNICHIWA_BODY in text
+    assert HELLO_BODY not in text
+
+
+async def test_save_overwrites_real_existing_destination(
+    samples: SampleVideos,
+    tmp_path: Path,
+) -> None:
+    """Overwrite all replaces a pre-existing destination with the real output."""
+    staged = samples.copy(tmp_path, "multi_track.mkv")
+    browser = await _load_browser(staged)
+    destination = tmp_path / "out" / "multi_track.mkv"
+    destination.parent.mkdir(parents=True)
+    destination.write_bytes(b"existing output")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Change the track order, choose Overwrite all, and save."""
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_for_preview(app, pilot, HELLO_BODY)
+        await pilot.press("space")
+        await pilot.press("escape", "]")
+        app.query_one("#destination-root", Input).value = str(tmp_path / "out")
+        await pilot.pause()
+        assert " *" in app.query_one(ChangesView).text
+
+        await pilot.press("enter")
+        assert isinstance(app.screen, SaveChangesScreen)
+        assert app.screen.query_one("#overwrite", Button).has_focus
+        await pilot.press("enter")
+        await _wait_until(pilot, lambda: isinstance(app.screen, SavedScreen))
+        message = app.screen.query_one(Label)
+        assert str(message.render()) == f"Successfully saved to {tmp_path / 'out'}!"
+        await pilot.press("enter")
+
+    app = await _run(browser, scenario)
+    assert app.return_value is None
+    assert destination.read_bytes() != b"existing output"
+    tracks = await probe_subtitles(destination)
+    assert len(tracks) == 1
+    assert tracks[0].language_code == "jpn"
+
+
+async def test_save_skip_existing_keeps_real_destination_unchanged(
+    samples: SampleVideos,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Skip existing leaves the pre-existing destination untouched."""
+    staged = samples.copy(tmp_path, "multi_track.mkv")
+    browser = await _load_browser(staged)
+    destination = tmp_path / "out" / "multi_track.mkv"
+    destination.parent.mkdir(parents=True)
+    destination.write_bytes(b"existing output")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Change the tracks, choose Skip existing, and verify no save runs."""
+        notifications: list[str] = []
+
+        def record(message: str, **_: object) -> None:
+            notifications.append(message)
+
+        monkeypatch.setattr(app, "notify", record)
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_for_preview(app, pilot, HELLO_BODY)
+        await pilot.press("space")
+        await pilot.press("escape", "]")
+        app.query_one("#destination-root", Input).value = str(tmp_path / "out")
+        await pilot.pause()
+
+        await pilot.press("enter")
+        assert isinstance(app.screen, SaveChangesScreen)
+        await pilot.click("#skip")
+        await pilot.pause()
+        assert notifications == ["No files to save"]
+        assert not isinstance(app.screen, SavedScreen)
+        assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
+
+    await _run(browser, scenario)
+    assert destination.read_bytes() == b"existing output"

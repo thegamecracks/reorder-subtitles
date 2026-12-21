@@ -98,5 +98,21 @@ under, customizable on the Changes tab and defaulting to
 **Destination root**, mirroring its path relative to the **Browsed root**.
 _Avoid_: output path, preview output, dry run
 
-**Save summary**: The human-readable plan of all **Change**s printed by Save.
-_Avoid_: output preview, save report, dry run
+**Destination conflict**: A **Destination** path that already exists on disk,
+marked with `*` in the Changes tab. _Avoid_: overwrite target, existing output
+
+**Save run**: The sequential writing of all **Change**s in tree order, one
+**Changed video** at a time, reporting progress and allowing retry, skip, or
+cancellation. _Avoid_: save job, batch save, export
+
+**Skipped video**: A **Changed video** not written during a **Save run**, either
+because its **Destination conflict** was skipped or because its ffmpeg call
+failed and the user chose Skip. _Avoid_: ignored video, failed video
+
+**Canceled save**: A **Save run** stopped at the user's request after the
+current video finishes, keeping completed outputs and writing nothing further.
+_Avoid_: interrupted save, aborted save
+
+**Aborted save**: A **Save run** stopped by choosing Cancel in the failure
+dialog, keeping completed outputs and returning to the Changes tab. _Avoid_:
+canceled save

@@ -92,7 +92,8 @@ Destination root input (Changes tab):
 The Changes tab updates as videos are committed and as the destination root
 changes. It only lists videos whose committed state differs from their original
 state, in tree order, along with the files affected, kept subtitle tracks in
-order, and dropped tracks.
+order, and dropped tracks. A destination whose file already exists is marked
+with `*`.
 
 The preview pane shows the highlighted track's raw SRT text. Uncached tracks
 load after a short debounce once the selector is focused. The subtitle cache
@@ -102,17 +103,39 @@ instead of being extracted.
 
 ### Saving
 
-In the Changes tab, pressing `Enter` or `Ctrl+S` there shows a **Save / Cancel**
-dialog when there are committed changes.
+In the Changes tab, pressing `Enter` or `Ctrl+S` opens a save dialog when there
+are committed changes.
 
-- **Save** — prints the planned output under the destination root (default
-  `reorder_subtitles_output/`), mirroring each changed video's path relative to
-  the browsed root, including kept tracks in order and dropped tracks; then
-  shows `Successfully saved to <destination root>!` before exiting
-- **Cancel** — returns to the Changes tab and restores the previous focus
+- With no existing destinations, the dialog offers **Save** and **Cancel**.
+- If one or more destinations already exist, the dialog reports how many and
+  offers **Overwrite all**, **Skip existing**, and **Cancel**.
+- **Cancel** returns to the Changes tab and restores the previous focus.
 
-For now, **no files are written**. The Save action only prints what would be
-saved.
+Saving writes each changed video one at a time with `ffmpeg` under the
+destination root (default `reorder_subtitles_output/`), mirroring its path
+relative to the browsed root. Non-subtitle streams are copied, dropped subtitle
+tracks are omitted, and kept subtitle tracks are written in their committed
+order. Each output is written to a temporary sibling file and atomically
+replaces its destination on success.
+
+A progress modal shows a spinner, a progress bar, the current video, and a
+**Cancel** button. **Skip existing** leaves already-existing destinations
+untouched (re-checking before each video) and reports how many videos were
+skipped. If no videos remain to write, the app notifies `No files to save` and
+stays on the Changes tab. After all videos finish, the app shows
+`Successfully saved to <destination root>!` (with a skipped count when any
+videos were skipped); dismissing it exits.
+
+While saving:
+
+- **Cancel**, `Esc`, or `Ctrl+C` requests cancellation and waits for the current
+  `ffmpeg` call to finish. Completed outputs, including that current video,
+  remain on disk; remaining videos are not started. A `Save cancelled` prompt
+  then returns to the Changes tab with the edits intact.
+- If a video fails, a modal shows the failure with **Retry**, **Skip**, and
+  **Cancel**. **Retry** runs the same video again, **Skip** continues with the
+  remaining videos and counts it as skipped, and **Cancel** stops the run and
+  returns to the Changes tab.
 
 Exiting from the Browse tab with `Esc` never offers Save. If there are committed
 changes, it shows a **Discard / Cancel** dialog with **Cancel** focused;
@@ -142,6 +165,7 @@ The implementation is split into `_browser.py` (lazy directory browsing,
 probing, auto-committing edits, state, and formatting), `_process.py` (external
 command execution and output capture), `_ffprobe.py` (ffprobe wire validation
 and subtitle probing), `_ffmpeg.py` (subtitle text extraction), `_preview.py`
-(subtitle preview loading, outcomes, and cache), `_errors.py` (domain
-exceptions), `tui.py` (Textual widgets and app), and `cli.py` (argument parsing
-and entrypoint).
+(subtitle preview loading, outcomes, and cache), `_save.py` (sequential ffmpeg
+saving, progress state, and cancellation), `_errors.py` (domain exceptions),
+`tui.py` (Textual widgets and app), and `cli.py` (argument parsing and
+entrypoint).

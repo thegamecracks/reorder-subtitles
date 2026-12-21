@@ -31,11 +31,10 @@ from .tui import ReorderSubtitlesApp
 
 
 async def run_tui(directory: Path) -> str | None:
-    """Run the Textual app for *directory* and return its planned output.
+    """Run the Textual app for *directory* and return its result.
 
     :param directory: The root directory to browse.
-    :returns:
-        The planned save summary, or ``None`` if the user discarded or cancelled.
+    :returns: The app's result, or ``None`` after saving, discarding, or cancelling.
     """
     browser = VideoBrowser(directory, probe_subtitles)
     return await ReorderSubtitlesApp(browser).run_async()
