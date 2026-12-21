@@ -9,6 +9,7 @@ from pathlib import Path
 
 import anyio
 import pytest
+from textual.screen import Screen
 
 from reorder_subtitles._errors import ExecutableNotFoundError, FFmpegError
 from reorder_subtitles._process import CommandResult
@@ -168,6 +169,27 @@ def _fast_pilot_idle(monkeypatch: pytest.MonkeyPatch) -> None:
 def _disable_textual_animations(monkeypatch: pytest.MonkeyPatch) -> None:
     """Skip Textual's 300ms tab and screen animations during tests."""
     monkeypatch.setattr("textual.constants.TEXTUAL_ANIMATIONS", "none")
+
+
+@pytest.fixture(autouse=True)
+def _skip_textual_rendering(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip compositor painting in headless tests while keeping layout and events."""
+
+    def _compositor_refresh(self: Screen[object]) -> None:
+        """Clear dirty state without rendering segments for a headless display."""
+        app = self.app
+        if self is app.screen:
+            self._dirty_widgets.clear()
+            self._compositor._dirty_regions.clear()  # noqa: SLF001
+        elif self in app._background_screens and self._compositor._dirty_regions:  # noqa: SLF001
+            self._set_dirty(*self._compositor._dirty_regions)  # noqa: SLF001
+            app.screen.refresh(*self._compositor._dirty_regions)  # noqa: SLF001
+            self._repaint_required = True
+            self._compositor._dirty_regions.clear()  # noqa: SLF001
+            self._dirty_widgets.clear()
+        app._update_mouse_over(self)  # noqa: SLF001
+
+    monkeypatch.setattr(Screen, "_compositor_refresh", _compositor_refresh)
 
 
 @pytest.fixture(autouse=True)
