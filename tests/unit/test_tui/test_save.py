@@ -36,6 +36,131 @@ from tests.unit.test_tui._helpers import (
 pytestmark = pytest.mark.unit
 
 
+async def test_save_prompt_arrow_keys_navigate_buttons(
+    workspace: Workspace,
+) -> None:
+    """Arrow keys move focus between Save and Cancel and Enter presses the choice."""
+    workspace.video("a.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        await pilot.press("enter", "space", "escape", "]")
+        await pilot.press("enter")
+
+        assert isinstance(app.screen, SaveChangesScreen)
+        save = app.screen.query_one("#save", Button)
+        cancel = app.screen.query_one("#cancel", Button)
+        assert save.has_focus
+
+        await pilot.press("right")
+        assert cancel.has_focus
+
+        await pilot.press("down")
+        assert save.has_focus
+
+        await pilot.press("up")
+        assert cancel.has_focus
+
+        await pilot.press("left")
+        assert save.has_focus
+
+        await pilot.press("right")
+        assert cancel.has_focus
+        await pilot.press("enter")
+        await pilot.pause()
+        assert not isinstance(app.screen, SaveChangesScreen)
+        assert app.query_one("#tabs", TabbedContent).active == "changes-tab"
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_conflict_prompt_arrow_keys_navigate_three_buttons(
+    workspace: Workspace,
+) -> None:
+    """Arrow keys walk through Overwrite, Skip, and Cancel and wrap around."""
+    workspace.video("a.mkv", [workspace.stream(1)])
+    out = workspace.root / "out"
+    (out / "a.mkv").parent.mkdir(parents=True)
+    (out / "a.mkv").touch()
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        await pilot.press("enter", "space", "escape", "]")
+        app.query_one("#destination-root", Input).value = str(out)
+        await pilot.pause()
+        await pilot.press("enter")
+
+        assert isinstance(app.screen, SaveChangesScreen)
+        overwrite = app.screen.query_one("#overwrite", Button)
+        skip = app.screen.query_one("#skip", Button)
+        cancel = app.screen.query_one("#cancel", Button)
+        assert overwrite.has_focus
+
+        await pilot.press("right")
+        assert skip.has_focus
+
+        await pilot.press("down")
+        assert cancel.has_focus
+
+        await pilot.press("right")
+        assert overwrite.has_focus
+
+        await pilot.press("left")
+        assert cancel.has_focus
+
+        await pilot.press("up")
+        assert skip.has_focus
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)
+
+
+async def test_save_error_arrow_keys_navigate_and_press_skip(
+    workspace: Workspace,
+) -> None:
+    """Arrow keys navigate Retry, Skip, and Cancel; Enter chooses the focused button."""
+    workspace.video("a.mkv", [workspace.stream(1)])
+    attempts: list[str] = []
+
+    async def saver(change: ChangedVideo) -> None:
+        attempts.append(change.path.name)
+        raise RuntimeError("boom")
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        await pilot.press("enter", "space", "escape", "]")
+        await pilot.press("enter")
+        await pilot.press("enter")
+        await _wait_until(pilot, lambda: isinstance(app.screen, SaveErrorScreen))
+
+        assert isinstance(app.screen, SaveErrorScreen)
+        retry = app.screen.query_one("#retry", Button)
+        skip = app.screen.query_one("#skip", Button)
+        cancel = app.screen.query_one("#cancel", Button)
+        assert retry.has_focus
+
+        await pilot.press("right")
+        assert skip.has_focus
+
+        await pilot.press("down")
+        assert cancel.has_focus
+
+        await pilot.press("up")
+        assert skip.has_focus
+
+        await pilot.press("left")
+        assert retry.has_focus
+
+        await pilot.press("right")
+        assert skip.has_focus
+        await pilot.press("enter")
+        await _wait_until(pilot, lambda: isinstance(app.screen, SavedScreen))
+        assert attempts == ["a.mkv"]
+        await pilot.press("enter")
+
+    browser = await _load_browser(workspace)
+    app = await _run(browser, scenario, save_video=saver)
+    assert app.return_value is None
+
+
 async def test_save_passes_all_dropped_change_to_saver(
     workspace: Workspace,
 ) -> None:

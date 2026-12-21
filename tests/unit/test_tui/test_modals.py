@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from textual.pilot import Pilot
+from textual.widgets import Button
 
 from reorder_subtitles.tui import ReorderSubtitlesApp
 from reorder_subtitles.tui._browsing import VideoTree
@@ -158,3 +159,34 @@ async def test_modal_ctrl_c_exits_discarding_changes(workspace: Workspace) -> No
     browser = await _load_browser(workspace)
     app = await _run(browser, scenario)
     assert app.return_value is None
+
+
+async def test_confirm_modal_arrow_keys_navigate_buttons(
+    workspace: Workspace,
+) -> None:
+    """Arrow keys move focus between the discard and cancel buttons and wrap."""
+    workspace.video("movie.mkv", [workspace.stream(1)])
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Open the exit confirmation modal and walk focus around its buttons."""
+        await pilot.press("enter", "space", "escape", "escape")
+
+        assert isinstance(app.screen, ConfirmScreen)
+        discard = app.screen.query_one("#discard", Button)
+        cancel = app.screen.query_one("#cancel", Button)
+        assert cancel.has_focus
+
+        await pilot.press("left")
+        assert discard.has_focus
+
+        await pilot.press("up")
+        assert cancel.has_focus
+
+        await pilot.press("right")
+        assert discard.has_focus
+
+        await pilot.press("down")
+        assert cancel.has_focus
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)

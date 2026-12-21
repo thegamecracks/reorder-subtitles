@@ -12,7 +12,16 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Label
 
 
-class ConfirmScreen(ModalScreen[Literal["discard", "cancel"]]):
+class ButtonModalScreen[ResultT](ModalScreen[ResultT]):
+    """Modal screen whose buttons can be reached with the arrow keys."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("left,up", "app.focus_previous", "Previous", show=False, priority=True),
+        Binding("right,down", "app.focus_next", "Next", show=False, priority=True),
+    ]
+
+
+class ConfirmScreen(ButtonModalScreen[Literal["discard", "cancel"]]):
     """Modal asking whether to discard unsaved changes when exiting."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -45,7 +54,7 @@ class ConfirmScreen(ModalScreen[Literal["discard", "cancel"]]):
         self.dismiss("cancel")
 
 
-class CanceledScreen(ModalScreen[None]):
+class CanceledScreen(ButtonModalScreen[None]):
     """Modal confirming that saving was cancelled."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -76,7 +85,7 @@ class CanceledScreen(ModalScreen[None]):
         self.dismiss(None)
 
 
-class SavedScreen(ModalScreen[None]):
+class SavedScreen(ButtonModalScreen[None]):
     """Modal confirming that the planned output was saved."""
 
     BINDINGS: ClassVar[list[BindingType]] = [

@@ -12,12 +12,12 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
-from textual.screen import ModalScreen
 from textual.widgets import Button, Label, ProgressBar, Static
 from textual.worker import Worker, WorkerCancelled
 
 from reorder_subtitles._errors import FFmpegError
 from reorder_subtitles._save import SaveFailure, SaveOutcome, SaveRun, SaveState
+from reorder_subtitles.tui._modals import ButtonModalScreen
 
 if TYPE_CHECKING:
     from reorder_subtitles._browser import ChangedVideo
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 SaveChoice = Literal["save", "overwrite", "skip", "cancel"]
 
 
-class SaveChangesScreen(ModalScreen[SaveChoice]):
+class SaveChangesScreen(ButtonModalScreen[SaveChoice]):
     """Modal asking whether to save the committed changes."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -105,7 +105,7 @@ class SaveProgressReady(Message):
     """Posted once the save progress modal is mounted and ready to update."""
 
 
-class SaveProgressScreen(ModalScreen[None]):
+class SaveProgressScreen(ButtonModalScreen[None]):
     """Modal showing save progress with a spinner, bar, and Cancel button."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -177,7 +177,7 @@ class SaveProgressScreen(ModalScreen[None]):
 type SaveErrorChoice = Literal["retry", "skip", "abort"]
 
 
-class SaveErrorScreen(ModalScreen[SaveErrorChoice]):
+class SaveErrorScreen(ButtonModalScreen[SaveErrorChoice]):
     """Modal pausing a failed save run with Retry, Skip, and Cancel choices."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
