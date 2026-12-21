@@ -1,4 +1,4 @@
-"""Lazy directory browsing, video probing, state, and formatting logic."""
+"""Lazy directory browsing, video probing, auto-committing edits, state, and formatting logic."""
 
 from __future__ import annotations
 

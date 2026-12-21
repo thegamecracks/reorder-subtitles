@@ -1,4 +1,4 @@
-"""Textual TUI for subtitle reordering."""
+"""Textual widgets and app for the subtitle reordering TUI."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Interactively reorder and toggle subtitle tracks across folders of videos.
+"""Argument parsing and entrypoint for the interactive subtitle reordering TUI.
 
 Usage and controls are documented in the README. Subtitle tracks are discovered
 with ``ffprobe`` (installed alongside ``ffmpeg``). Supported video files are
