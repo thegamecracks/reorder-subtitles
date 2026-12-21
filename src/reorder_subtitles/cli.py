@@ -1,10 +1,11 @@
 """Argument parsing and entrypoint for the interactive subtitle reordering TUI.
 
-Usage and controls are documented in the README. Subtitle tracks are discovered
-with ``ffprobe`` (installed alongside ``ffmpeg``). Supported video files are
-``.mkv``, ``.mp4``, or ``.webm`` (case-insensitive).
+Usage is documented in the README, and controls and saving are documented in
+``docs/controls-and-saving.md``. Subtitle tracks are discovered with ``ffprobe``
+(installed alongside ``ffmpeg``). Supported video files are ``.mkv``, ``.mp4``,
+or ``.webm`` (case-insensitive).
 
-Implementation details not covered in the README:
+Additional interface details:
 - Videos are probed lazily as their directory loads; a failed probe is marked
   "(probe failed)", and videos without subtitle tracks are marked
   "(no subtitle tracks)".

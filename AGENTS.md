@@ -4,6 +4,12 @@
 
 Use `GLOSSARY.md` for domain terms when naming behavior, tests, and docs.
 
+## Interface reference
+
+Read `docs/controls-and-saving.md` before changing TUI bindings, preview
+behavior, or save flows. It documents the full control map, focus behavior, and
+save-run outcomes that the README leaves out.
+
 ## Python tooling
 
 - pyinstrument: https://pyinstrument.readthedocs.io/en/stable/guide.html
