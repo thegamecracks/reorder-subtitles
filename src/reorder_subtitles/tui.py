@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import ClassVar, Literal
 
 from rich.segment import Segment
+from rich.spinner import Spinner
 from rich.style import Style
 from textual import events, work
 from textual.app import App, ComposeResult
@@ -26,7 +27,9 @@ from textual.widgets import (
     Input,
     Label,
     OptionList,
+    ProgressBar,
     SelectionList,
+    Static,
     TabbedContent,
     TabPane,
     TextArea,
@@ -50,6 +53,7 @@ from ._browser import (
     track_label,
     video_row_prompt,
 )
+from ._errors import FFmpegError
 from ._ffmpeg import extract_subtitle_text
 from ._ffprobe import Track
 from ._preview import (
@@ -58,6 +62,7 @@ from ._preview import (
     SubtitleTextLoaded,
     SubtitleTextOutcome,
 )
+from ._save import SaveFailure, SaveOutcome, SaveSession, SaveState
 
 
 class VideoTreeLoaded(Message):
@@ -599,6 +604,180 @@ class SaveChangesScreen(ModalScreen[SaveChoice]):
         self.dismiss("cancel")
 
 
+class SpinnerWidget(Static):
+    """Small widget animating a Rich spinner."""
+
+    def __init__(self) -> None:
+        """Create an animated dots spinner."""
+        super().__init__("", id="save-spinner")
+        self._spinner = Spinner("dots")
+
+    def on_mount(self) -> None:
+        """Start refreshing the spinner at a smooth frame rate."""
+        self.set_interval(1 / 30, self._refresh_spinner)
+        self._refresh_spinner()
+
+    def _refresh_spinner(self) -> None:
+        """Render the spinner's current animation frame."""
+        self.update(self._spinner)
+
+
+class SaveProgressReady(Message):
+    """Posted once the save progress modal is mounted and ready to update."""
+
+
+class SaveProgressScreen(ModalScreen[None]):
+    """Modal showing save progress with a spinner, bar, and Cancel button."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "cancel_save", "Cancel", show=False),
+    ]
+
+    def __init__(self, total: int, on_cancel: Callable[[], None]) -> None:
+        """Store the total work count and cancellation callback.
+
+        :param total: The number of videos to process.
+        :param on_cancel: The callback that requests cooperative cancellation.
+        """
+        super().__init__()
+        self._total = total
+        self._on_cancel = on_cancel
+
+    def compose(self) -> ComposeResult:
+        """Lay out the spinner, label, progress bar, and Cancel button."""
+        with Vertical(id="save-progress-dialog"):
+            with Horizontal(id="save-progress-header"):
+                yield SpinnerWidget()
+                yield Label("Saving…", id="save-progress-label")
+            yield ProgressBar(
+                total=self._total,
+                show_eta=False,
+                id="save-progress-bar",
+            )
+            with Horizontal(id="save-progress-buttons"):
+                yield Button("Cancel", id="cancel-save")
+
+    def on_mount(self) -> None:
+        """Focus Cancel and announce that the progress widgets are ready."""
+        self.query_one("#cancel-save", Button).focus()
+        self.post_message(SaveProgressReady())
+
+    def show_state(self, state: SaveState) -> None:
+        """Render *state* in the progress widgets.
+
+        :param state: The latest save state snapshot.
+        """
+        if state.cancelling:
+            text = "Cancelling after current video…"
+        elif state.current is not None:
+            text = f"Saving {state.position} of {state.total}: {state.current.path.name}"
+        else:
+            text = "Saving…"
+        self.query_one("#save-progress-label", Label).update(text)
+        self.query_one("#save-progress-bar", ProgressBar).update(
+            progress=state.processed,
+            total=state.total,
+        )
+        self.query_one("#cancel-save", Button).disabled = state.cancelling
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Request cancellation when Cancel is pressed.
+
+        :param event: The button pressed event.
+        """
+        if event.button.id == "cancel-save":
+            self.action_cancel_save()
+
+    def action_cancel_save(self) -> None:
+        """Request cooperative cancellation if it has not already started."""
+        if self.query_one("#cancel-save", Button).disabled:
+            return
+        self._on_cancel()
+
+
+type SaveErrorChoice = Literal["retry", "skip", "abort"]
+
+
+class SaveErrorScreen(ModalScreen[SaveErrorChoice]):
+    """Modal pausing a failed save run with Retry, Skip, and Cancel choices."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "abort", "Cancel", show=False),
+    ]
+
+    def __init__(self, failure: SaveFailure) -> None:
+        """Store the failure to display.
+
+        :param failure: The video and error that failed.
+        """
+        super().__init__()
+        self._failure = failure
+
+    def compose(self) -> ComposeResult:
+        """Show the failure detail and response buttons."""
+        error = self._failure.error
+        detail = error.detail if isinstance(error, FFmpegError) else str(error)
+        if not detail:
+            detail = type(error).__name__
+        with Vertical(id="save-error-dialog"):
+            yield Label(
+                f"Save failed for {self._failure.change.path}: {detail}",
+                markup=False,
+            )
+            with Horizontal(id="save-error-buttons"):
+                yield Button("Retry", variant="primary", id="retry")
+                yield Button("Skip", id="skip")
+                yield Button("Cancel", variant="error", id="cancel")
+
+    def on_mount(self) -> None:
+        """Focus Retry so Enter retries the failed video."""
+        self.query_one("#retry", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Dismiss with the chosen failure action.
+
+        :param event: The button pressed event.
+        """
+        choice = event.button.id
+        if choice in ("retry", "skip", "cancel"):
+            self.dismiss("abort" if choice == "cancel" else choice)
+
+    def action_abort(self) -> None:
+        """Dismiss as Cancel and stop the save run."""
+        self.dismiss("abort")
+
+
+class CanceledScreen(ModalScreen[None]):
+    """Modal confirming that saving was cancelled."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "ok", "OK", show=False),
+    ]
+
+    def compose(self) -> ComposeResult:
+        """Show the cancelled message and an OK button."""
+        with Vertical(id="canceled-dialog"):
+            yield Label("Save cancelled")
+            with Horizontal(id="canceled-buttons"):
+                yield Button("OK", variant="primary", id="ok")
+
+    def on_mount(self) -> None:
+        """Focus OK so Enter dismisses the prompt."""
+        self.query_one("#ok", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Dismiss when OK is pressed.
+
+        :param event: The button pressed event.
+        """
+        if event.button.id == "ok":
+            self.dismiss(None)
+
+    def action_ok(self) -> None:
+        """Dismiss the prompt."""
+        self.dismiss(None)
+
+
 class SavedScreen(ModalScreen[None]):
     """Modal confirming that the planned output was saved."""
 
@@ -606,18 +785,24 @@ class SavedScreen(ModalScreen[None]):
         Binding("escape", "ok", "OK", show=False),
     ]
 
-    def __init__(self, destination_root: Path) -> None:
-        """Store the destination root shown in the saved message.
+    def __init__(self, destination_root: Path, skipped: int = 0) -> None:
+        """Store the destination root and skipped count shown in the message.
 
         :param destination_root: The destination root the output was saved to.
+        :param skipped: The number of videos skipped by the save run.
         """
         super().__init__()
         self._destination_root = destination_root
+        self._skipped = skipped
 
     def compose(self) -> ComposeResult:
         """Show the saved message and an OK button."""
+        message = f"Successfully saved to {self._destination_root}!"
+        if self._skipped:
+            noun = "video" if self._skipped == 1 else "videos"
+            message += f" ({self._skipped} {noun} skipped)"
         with Vertical(id="saved-dialog"):
-            yield Label(f"Successfully saved to {self._destination_root}!")
+            yield Label(message)
             with Horizontal(id="saved-buttons"):
                 yield Button("OK", variant="primary", id="ok")
 
@@ -708,7 +893,8 @@ class ReorderSubtitlesApp(App[str | None]):
         border: round $accent;
     }
 
-    ConfirmScreen {
+    ConfirmScreen, SaveChangesScreen, SavedScreen, CanceledScreen,
+    SaveProgressScreen, SaveErrorScreen {
         align: center middle;
     }
 
@@ -729,7 +915,7 @@ class ReorderSubtitlesApp(App[str | None]):
         margin: 0 1;
     }
 
-    #save-dialog, #saved-dialog {
+    #save-dialog, #saved-dialog, #canceled-dialog, #save-error-dialog {
         width: auto;
         height: auto;
         padding: 1 2;
@@ -737,12 +923,42 @@ class ReorderSubtitlesApp(App[str | None]):
         background: $surface;
     }
 
-    #save-buttons, #saved-buttons {
+    #save-progress-dialog {
+        width: 60;
+        height: auto;
+        padding: 1 2;
+        border: round $accent;
+        background: $surface;
+    }
+
+    #save-progress-header {
+        height: auto;
+        margin-bottom: 1;
+    }
+
+    #save-spinner {
+        width: 2;
+        height: 1;
+    }
+
+    #save-progress-label {
+        width: 1fr;
+        height: auto;
+        margin-left: 1;
+    }
+
+    #save-progress-bar {
+        width: 1fr;
+    }
+
+    #save-buttons, #saved-buttons, #canceled-buttons,
+    #save-error-buttons, #save-progress-buttons {
         height: auto;
         margin-top: 1;
     }
 
-    #save-buttons Button, #saved-buttons Button {
+    #save-buttons Button, #saved-buttons Button, #canceled-buttons Button,
+    #save-error-buttons Button, #save-progress-buttons Button {
         margin: 0 1;
     }
     """
@@ -763,15 +979,18 @@ class ReorderSubtitlesApp(App[str | None]):
         *,
         extractor: SubtitleExtractor = extract_subtitle_text,
         preview_debounce: float = 0.15,
+        save_session_factory: Callable[..., SaveSession] = SaveSession,
     ) -> None:
-        """Store the video browser, extractor, and preview debounce delay.
+        """Store the video browser, extractor, preview delay, and save factory.
 
         :param browser: The video browser to display and edit.
         :param extractor: The async callable that extracts subtitle text.
         :param preview_debounce: Seconds to wait before extracting uncached text.
+        :param save_session_factory: The callable that builds a save session.
         """
         super().__init__()
         self.browser = browser
+        self._save_session_factory = save_session_factory
         self._preview_loader = SubtitlePreviewLoader(
             extractor,
             debounce=preview_debounce,
@@ -784,6 +1003,9 @@ class ReorderSubtitlesApp(App[str | None]):
         self._probe_worker: Worker[None] | None = None
         self._probe_queue: asyncio.Queue[Path] = asyncio.Queue()
         self._destination_root = DEFAULT_DESTINATION_ROOT
+        self._save_worker: Worker[None] | None = None
+        self._save_session: SaveSession | None = None
+        self._save_focus: Widget | None = None
 
     def compose(self) -> ComposeResult:
         """Show the browse and changes tabs and the footer."""
@@ -1292,28 +1514,135 @@ class ReorderSubtitlesApp(App[str | None]):
         )
         if self.focused is None:
             self._changes_view().focus()
+        self._save_focus = self.focused
         self.push_screen(
             SaveChangesScreen(conflicts),
             self._handle_save_confirm,
         )
 
     def _handle_save_confirm(self, result: SaveChoice | None) -> None:
-        """Open the success prompt on Save or refocus Changes on Cancel.
+        """Start saving on confirmation or return to Changes on Cancel.
 
         :param result: The selected modal action, or ``None`` if dismissed.
         """
-        if result in ("save", "overwrite", "skip"):
-            self.push_screen(SavedScreen(self._destination_root), self._handle_saved)
+        if result not in ("save", "overwrite", "skip"):
+            return
+        session = self._save_session_factory(
+            self.browser.changes(self._destination_root),
+            overwrite_existing=result != "skip",
+        )
+        if session.work_total == 0:
+            self.notify("No files to save")
+            return
+        self._save_session = session
+        self.push_screen(
+            SaveProgressScreen(session.work_total, session.request_cancel),
+        )
+
+    def on_save_progress_ready(self, _event: SaveProgressReady) -> None:
+        """Start the save worker once the progress modal is mounted.
+
+        :param _event: The progress-ready message.
+        """
+        session = self._save_session
+        if session is None:
+            return
+        self._save_worker = self.run_worker(
+            self._run_save(session),
+            name="save",
+            group="save",
+        )
+
+    async def _run_save(self, session: SaveSession) -> None:
+        """Run the save session and present its final screen.
+
+        :param session: The save session to run.
+        """
+        outcome = await session.run(self._on_save_state)
+        await self._finish_save(session, outcome)
+
+    def _on_save_state(self, state: SaveState) -> None:
+        """Render a save state snapshot and open the error modal on failure.
+
+        :param state: The latest save state snapshot.
+        """
+        if isinstance(self.screen, SaveProgressScreen):
+            self.screen.show_state(state)
+        if state.failure is not None and not isinstance(self.screen, SaveErrorScreen):
+            self.push_screen(
+                SaveErrorScreen(state.failure),
+                self._handle_save_error,
+            )
+
+    def _handle_save_error(self, decision: SaveErrorChoice | None) -> None:
+        """Forward the failure modal choice to the save session.
+
+        :param decision: The selected failure action, or ``None`` if dismissed.
+        """
+        session = self._save_session
+        if session is None:
+            return
+        if decision == "retry":
+            session.retry()
+        elif decision == "skip":
+            session.skip()
+        else:
+            session.abort()
+
+    async def _finish_save(
+        self,
+        session: SaveSession,
+        outcome: SaveOutcome,
+    ) -> None:
+        """Replace the progress modal with the outcome screen.
+
+        :param session: The finished save session.
+        :param outcome: The session's final outcome.
+        """
+        if isinstance(self.screen, SaveErrorScreen):
+            await self.pop_screen()
+        if isinstance(self.screen, SaveProgressScreen):
+            await self.pop_screen()
+        if outcome is SaveOutcome.COMPLETED:
+            self.push_screen(
+                SavedScreen(self._destination_root, session.state.skipped),
+                self._handle_saved,
+            )
+        elif outcome is SaveOutcome.CANCELLED:
+            self.push_screen(CanceledScreen(), self._handle_canceled)
+        else:
+            self._restore_changes_after_save()
+
+    def _restore_changes_after_save(self) -> None:
+        """Return to the Changes tab and restore the pre-save focus."""
+        self._tabs().active = "changes-tab"
+        focus = self._save_focus
+        if focus is not None and focus.is_mounted:
+            focus.focus()
+        else:
+            self._changes_view().focus()
 
     def _handle_saved(self, _result: None) -> None:
-        """Exit with the save summary after acknowledging the success prompt.
+        """Exit after acknowledging the success prompt.
 
         :param _result: The dismissed modal result.
         """
-        self.exit(self.browser.save_summary(self._destination_root))
+        self.exit(None)
+
+    def _handle_canceled(self, _result: None) -> None:
+        """Return to the Changes tab after acknowledging cancellation.
+
+        :param _result: The dismissed modal result.
+        """
+        self._restore_changes_after_save()
 
     async def on_unmount(self) -> None:
-        """Cancel in-flight preview and probe work and wait for cleanup."""
+        """Cancel in-flight preview, probe, and save work and wait for cleanup."""
+        if self._save_worker is not None:
+            if not self._save_worker.is_cancelled:
+                self._save_worker.cancel()
+            with contextlib.suppress(WorkerCancelled):
+                await self._save_worker.wait()
         if self._probe_worker is not None:
             if not self._probe_worker.is_cancelled:
                 self._probe_worker.cancel()
@@ -1328,11 +1657,23 @@ class ReorderSubtitlesApp(App[str | None]):
             self._preview_loader.cancel()
 
     def action_force_exit(self) -> None:
-        """Exit immediately, discarding all changes."""
+        """Exit immediately, or cancel saving when progress is active."""
+        if isinstance(self.screen, SaveProgressScreen):
+            self.screen.action_cancel_save()
+            return
+        if isinstance(self.screen, SaveErrorScreen):
+            self.screen.dismiss("abort")
+            return
         self.exit(None)
 
     async def action_request_exit(self) -> None:
         """Prompt to save when there are changes, else exit immediately."""
+        if isinstance(self.screen, SaveProgressScreen):
+            self.screen.action_cancel_save()
+            return
+        if isinstance(self.screen, SaveErrorScreen):
+            self.screen.dismiss("abort")
+            return
         if isinstance(self.screen, ConfirmScreen):
             self.screen.dismiss("cancel")
             return

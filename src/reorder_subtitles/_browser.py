@@ -285,28 +285,17 @@ class VideoBrowser:
             for relative, video in changed
         )
 
-    def save_summary(
-        self,
-        destination_root: Path = DEFAULT_DESTINATION_ROOT,
-    ) -> str:
-        """Return the text that would be saved, without performing any I/O.
-
-        :param destination_root: The directory that destinations mirror the root under.
-        :returns: The human-readable save summary for changed videos.
-        """
-        return format_changes(self.changes(destination_root))
-
 
 def format_changes(
     changes: Sequence[ChangedVideo],
     *,
     existing_destinations: Collection[Path] = (),
 ) -> str:
-    """Format changed videos for display and the save summary.
+    """Format changed videos for display.
 
     :param changes: The changed videos in display order.
     :param existing_destinations: Destinations that already exist on disk.
-    :returns: The human-readable summary, or an empty string if none.
+    :returns: The human-readable changes text, or an empty string if none.
     """
     lines: list[str] = []
     for change in changes:
