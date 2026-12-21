@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Domain language
+
+Use `GLOSSARY.md` for domain terms when naming behavior, tests, and docs.
+
 ## Python tooling
 
 - pyinstrument: https://pyinstrument.readthedocs.io/en/stable/guide.html
