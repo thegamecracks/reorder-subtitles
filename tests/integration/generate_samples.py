@@ -2,7 +2,7 @@
 
 Run manually from the repository root:
 
-    uv run tests/integration/generate_samples.py
+    uv run python -m tests.integration.generate_samples
 
 Requires ``ffmpeg`` on PATH with the mpeg4, aac, srt, mov_text, libvpx-vp9,
 webvtt, and pgs subtitle muxing support used below. The generated files are
@@ -19,20 +19,31 @@ import anyio
 
 from reorder_subtitles._errors import FFmpegError
 from reorder_subtitles._process import run_command
+from tests.integration.sample_content import (
+    BITMAP,
+    MOV_TEXT,
+    MULTI_TRACK,
+    WEBVTT,
+    SampleContent,
+)
 
 SAMPLE_DIR = Path(__file__).parent / "videos"
 
-ENGLISH_SRT = """\
-1
-00:00:00,000 --> 00:00:01,000
-Hello, world!
-"""
 
-JAPANESE_SRT = """\
-1
-00:00:00,000 --> 00:00:01,000
-こんにちは
-"""
+def _srt(body: str) -> str:
+    """Wrap one subtitle body in a single one-second SRT cue."""
+    return f"1\n00:00:00,000 --> 00:00:01,000\n{body}\n"
+
+
+def _metadata_args(sample: SampleContent) -> list[str]:
+    """Build ffmpeg subtitle stream metadata arguments for *sample*."""
+    args: list[str] = []
+    for position, track in enumerate(sample.tracks):
+        if track.language_code:
+            args += [f"-metadata:s:s:{position}", f"language={track.language_code}"]
+        if track.title:
+            args += [f"-metadata:s:s:{position}", f"title={track.title}"]
+    return args
 
 
 def _pgs_segment(pts: int, segment_type: int, data: bytes) -> bytes:
@@ -78,9 +89,13 @@ async def _generate() -> None:
         temp_dir = Path(tmp)
         english = temp_dir / "english.srt"
         japanese = temp_dir / "japanese.srt"
+        mov_text = temp_dir / "mov_text.srt"
+        webvtt = temp_dir / "webvtt.srt"
         pgs = temp_dir / "bitmap.sup"
-        english.write_text(ENGLISH_SRT, encoding="utf-8")
-        japanese.write_text(JAPANESE_SRT, encoding="utf-8")
+        english.write_text(_srt(MULTI_TRACK.subtitle_text(0)), encoding="utf-8")
+        japanese.write_text(_srt(MULTI_TRACK.subtitle_text(1)), encoding="utf-8")
+        mov_text.write_text(_srt(MOV_TEXT.subtitle_text(0)), encoding="utf-8")
+        webvtt.write_text(_srt(WEBVTT.subtitle_text(0)), encoding="utf-8")
         pgs.write_bytes(_minimal_pgs_sup())
 
         await _ffmpeg(
@@ -110,13 +125,8 @@ async def _generate() -> None:
             "aac",
             "-c:s",
             "srt",
-            "-metadata:s:s:0",
-            "language=eng",
-            "-metadata:s:s:0",
-            "title=English",
-            "-metadata:s:s:1",
-            "language=jpn",
-            str(SAMPLE_DIR / "multi_track.mkv"),
+            *_metadata_args(MULTI_TRACK),
+            str(SAMPLE_DIR / MULTI_TRACK.name),
         )
 
         await _ffmpeg(
@@ -125,7 +135,7 @@ async def _generate() -> None:
             "-i",
             "color=c=black:s=16x16:r=1:d=1",
             "-i",
-            str(english),
+            str(mov_text),
             "-map",
             "0:v",
             "-map",
@@ -134,9 +144,8 @@ async def _generate() -> None:
             "mpeg4",
             "-c:s",
             "mov_text",
-            "-metadata:s:s:0",
-            "language=eng",
-            str(SAMPLE_DIR / "mov_text.mp4"),
+            *_metadata_args(MOV_TEXT),
+            str(SAMPLE_DIR / MOV_TEXT.name),
         )
 
         await _ffmpeg(
@@ -145,7 +154,7 @@ async def _generate() -> None:
             "-i",
             "color=c=black:s=16x16:r=1:d=1",
             "-i",
-            str(japanese),
+            str(webvtt),
             "-map",
             "0:v",
             "-map",
@@ -154,11 +163,8 @@ async def _generate() -> None:
             "libvpx-vp9",
             "-c:s",
             "webvtt",
-            "-metadata:s:s:0",
-            "language=jpn",
-            "-metadata:s:s:0",
-            "title=Japanese",
-            str(SAMPLE_DIR / "webvtt.webm"),
+            *_metadata_args(WEBVTT),
+            str(SAMPLE_DIR / WEBVTT.name),
         )
 
         await _ffmpeg(
@@ -168,11 +174,8 @@ async def _generate() -> None:
             "0:s",
             "-c:s",
             "copy",
-            "-metadata:s:s:0",
-            "language=eng",
-            "-metadata:s:s:0",
-            "title=Bitmap",
-            str(SAMPLE_DIR / "bitmap.mkv"),
+            *_metadata_args(BITMAP),
+            str(SAMPLE_DIR / BITMAP.name),
         )
 
 

@@ -8,6 +8,7 @@ import pytest
 
 from reorder_subtitles.cli import main
 from tests.integration.conftest import SampleVideos
+from tests.integration.sample_content import MULTI_TRACK
 
 pytestmark = pytest.mark.integration
 
@@ -24,7 +25,7 @@ async def test_cli_reports_missing_ffprobe_from_real_path(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A missing real ffprobe executable becomes a clean CLI error."""
-    staged = samples.copy(tmp_path, "multi_track.mkv")
+    staged = samples.copy(tmp_path, MULTI_TRACK.name)
     empty_bin = tmp_path / "empty-bin"
     empty_bin.mkdir()
     monkeypatch.setenv("PATH", str(empty_bin))

@@ -21,11 +21,9 @@ from reorder_subtitles.tui._preview import SubtitlePreview
 from reorder_subtitles.tui._save import SaveChangesScreen
 from reorder_subtitles.tui._tracks import SubtitleTrackSelector
 from tests.integration.conftest import SampleVideos
+from tests.integration.sample_content import BITMAP, MOV_TEXT, MULTI_TRACK, WEBVTT
 
 pytestmark = pytest.mark.integration
-
-HELLO_BODY = "Hello, world!"
-KONNICHIWA_BODY = "こんにちは"
 
 
 async def _load_browser(directory: Path) -> VideoBrowser:
@@ -109,23 +107,23 @@ async def _wait_until(pilot: Pilot, predicate: Callable[[], bool]) -> None:
     ("sample", "expected_labels"),
     [
         pytest.param(
-            "multi_track.mkv",
-            ("[2] subrip eng — English", "[3] subrip jpn"),
+            MULTI_TRACK.name,
+            MULTI_TRACK.expected_labels,
             id="mkv-multiple-subrip",
         ),
         pytest.param(
-            "mov_text.mp4",
-            ("[1] mov_text eng",),
+            MOV_TEXT.name,
+            MOV_TEXT.expected_labels,
             id="mp4-mov-text",
         ),
         pytest.param(
-            "webvtt.webm",
-            ("[1] webvtt jpn — Japanese",),
+            WEBVTT.name,
+            WEBVTT.expected_labels,
             id="webm-webvtt",
         ),
         pytest.param(
-            "bitmap.mkv",
-            ("[0] hdmv_pgs_subtitle eng — Bitmap",),
+            BITMAP.name,
+            BITMAP.expected_labels,
             id="mkv-pgs-bitmap",
         ),
     ],
@@ -178,31 +176,31 @@ async def test_probe_failure_for_corrupt_video_is_nonfatal(
     ("sample", "position", "expected_label", "expected_body"),
     [
         pytest.param(
-            "multi_track.mkv",
+            MULTI_TRACK.name,
             0,
-            "[2] subrip eng — English",
-            HELLO_BODY,
+            MULTI_TRACK.tracks[0].expected_label,
+            MULTI_TRACK.subtitle_text(0),
             id="mkv-eng-subrip",
         ),
         pytest.param(
-            "multi_track.mkv",
+            MULTI_TRACK.name,
             1,
-            "[3] subrip jpn",
-            KONNICHIWA_BODY,
+            MULTI_TRACK.tracks[1].expected_label,
+            MULTI_TRACK.subtitle_text(1),
             id="mkv-jpn-subrip",
         ),
         pytest.param(
-            "mov_text.mp4",
+            MOV_TEXT.name,
             0,
-            "[1] mov_text eng",
-            HELLO_BODY,
+            MOV_TEXT.tracks[0].expected_label,
+            MOV_TEXT.subtitle_text(0),
             id="mp4-mov-text",
         ),
         pytest.param(
-            "webvtt.webm",
+            WEBVTT.name,
             0,
-            "[1] webvtt jpn — Japanese",
-            KONNICHIWA_BODY,
+            WEBVTT.tracks[0].expected_label,
+            WEBVTT.subtitle_text(0),
             id="webm-webvtt",
         ),
     ],
@@ -240,7 +238,7 @@ async def test_preview_reports_bitmap_track_unavailable(
     tmp_path: Path,
 ) -> None:
     """A real PGS track is reported unavailable instead of being extracted."""
-    staged = samples.copy(tmp_path, "bitmap.mkv")
+    staged = samples.copy(tmp_path, BITMAP.name)
     browser = await _load_browser(staged)
     expected = "Preview unavailable: bitmap subtitles cannot be previewed"
 
@@ -251,7 +249,7 @@ async def test_preview_reports_bitmap_track_unavailable(
         await _wait_for_preview(app, pilot, expected)
 
         preview = app.query_one(SubtitlePreview)
-        assert preview.border_title == "[0] hdmv_pgs_subtitle eng — Bitmap"
+        assert preview.border_title == BITMAP.tracks[0].expected_label
         assert preview.text == expected
 
     await _run(browser, scenario)
@@ -263,7 +261,7 @@ async def test_preview_reports_missing_ffmpeg_from_real_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A missing real ffmpeg executable becomes an unavailable preview."""
-    staged = samples.copy(tmp_path, "multi_track.mkv")
+    staged = samples.copy(tmp_path, MULTI_TRACK.name)
     browser = await _load_browser(staged)
     empty_bin = tmp_path / "empty-bin"
     empty_bin.mkdir()
@@ -287,7 +285,7 @@ async def test_edit_reorder_commit_and_save_writes_real_output(
     tmp_path: Path,
 ) -> None:
     """A pilot session edits real tracks and writes the reordered output file."""
-    staged = samples.copy(tmp_path, "multi_track.mkv")
+    staged = samples.copy(tmp_path, MULTI_TRACK.name)
     browser = await _load_browser(staged)
     destination = tmp_path / "out" / "multi_track.mkv"
 
@@ -295,7 +293,7 @@ async def test_edit_reorder_commit_and_save_writes_real_output(
         """Preview, drop the first track, move the second up, and save."""
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_for_preview(app, pilot, HELLO_BODY)
+        await _wait_for_preview(app, pilot, MULTI_TRACK.subtitle_text(0))
 
         await pilot.press("space")
         await pilot.press("down")
@@ -321,8 +319,8 @@ async def test_edit_reorder_commit_and_save_writes_real_output(
     assert tracks[0].codec_name == "subrip"
     assert tracks[0].language_code == "jpn"
     text = await extract_subtitle_text(destination, tracks[0].index)
-    assert KONNICHIWA_BODY in text
-    assert HELLO_BODY not in text
+    assert MULTI_TRACK.subtitle_text(1) in text
+    assert MULTI_TRACK.subtitle_text(0) not in text
 
 
 async def test_save_overwrites_real_existing_destination(
@@ -330,7 +328,7 @@ async def test_save_overwrites_real_existing_destination(
     tmp_path: Path,
 ) -> None:
     """Overwrite all replaces a pre-existing destination with the real output."""
-    staged = samples.copy(tmp_path, "multi_track.mkv")
+    staged = samples.copy(tmp_path, MULTI_TRACK.name)
     browser = await _load_browser(staged)
     destination = tmp_path / "out" / "multi_track.mkv"
     destination.parent.mkdir(parents=True)
@@ -340,7 +338,7 @@ async def test_save_overwrites_real_existing_destination(
         """Change the track order, choose Overwrite all, and save."""
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_for_preview(app, pilot, HELLO_BODY)
+        await _wait_for_preview(app, pilot, MULTI_TRACK.subtitle_text(0))
         await pilot.press("space")
         await pilot.press("escape", "]")
         app.query_one("#destination-root", Input).value = str(tmp_path / "out")
@@ -370,7 +368,7 @@ async def test_save_skip_existing_keeps_real_destination_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Skip existing leaves the pre-existing destination untouched."""
-    staged = samples.copy(tmp_path, "multi_track.mkv")
+    staged = samples.copy(tmp_path, MULTI_TRACK.name)
     browser = await _load_browser(staged)
     destination = tmp_path / "out" / "multi_track.mkv"
     destination.parent.mkdir(parents=True)
@@ -386,7 +384,7 @@ async def test_save_skip_existing_keeps_real_destination_unchanged(
         monkeypatch.setattr(app, "notify", record)
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_for_preview(app, pilot, HELLO_BODY)
+        await _wait_for_preview(app, pilot, MULTI_TRACK.subtitle_text(0))
         await pilot.press("space")
         await pilot.press("escape", "]")
         app.query_one("#destination-root", Input).value = str(tmp_path / "out")
