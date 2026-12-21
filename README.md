@@ -8,6 +8,8 @@
 A Textual TUI for reordering and toggling subtitle tracks across folders of
 videos.
 
+![Demonstration](docs/images/demo.gif)
+
 You can browse directories for `.mkv`, `.mp4`, and `.webm` files, read their
 subtitle tracks, change their order, and drop tracks.
 
