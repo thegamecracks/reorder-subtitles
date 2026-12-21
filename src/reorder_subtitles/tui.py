@@ -1507,6 +1507,8 @@ class ReorderSubtitlesApp(App[str | None]):
         run = self._save_session_factory(
             self.browser.changes(self._destination_root),
         )
+        # Keep focus inside Changes before pushing a modal; otherwise ScreenResume
+        # auto-focuses the video tree and TabbedContent switches to Browse.
         if self.focused is None:
             self._changes_view().focus()
         self._save_focus = self.focused
