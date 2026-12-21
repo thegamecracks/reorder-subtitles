@@ -2242,3 +2242,39 @@ async def test_boundary_move_is_a_noop_without_preview_reload(
 
     browser = await _load_browser(workspace)
     await _run(browser, scenario, extractor=workspace.extractor)
+
+
+async def test_changes_tab_marks_existing_destinations_with_star(
+    workspace: Workspace,
+) -> None:
+    """Existing destination paths are marked and refresh with the filesystem."""
+    workspace.video("a.mkv", [workspace.stream(1, title="A")])
+    workspace.video("b.mkv", [workspace.stream(2, title="B")])
+    out = workspace.root / "out"
+    existing = out / "b.mkv"
+    existing.parent.mkdir(parents=True)
+    existing.touch()
+
+    async def scenario(app: ReorderSubtitlesApp, pilot: Pilot) -> None:
+        """Change both videos, inspect markers, then remove and recreate a file."""
+        await pilot.press("enter", "space", "escape")
+        await pilot.press("down", "enter", "space", "escape")
+        await pilot.press("]")
+        app.query_one("#destination-root", Input).value = str(out)
+        await pilot.pause()
+
+        changes = app.query_one(ChangesView)
+        assert f"{workspace.root / 'a.mkv'} -> {out / 'a.mkv'}\n" in changes.text
+        assert f"{workspace.root / 'b.mkv'} -> {existing} *\n" in changes.text
+
+        existing.unlink()
+        await pilot.press("[", "]")
+        assert f"{existing} *\n" not in changes.text
+        assert f"{workspace.root / 'b.mkv'} -> {existing}\n" in changes.text
+
+        existing.touch()
+        await pilot.press("[", "]")
+        assert f"{workspace.root / 'b.mkv'} -> {existing} *\n" in changes.text
+
+    browser = await _load_browser(workspace)
+    await _run(browser, scenario)

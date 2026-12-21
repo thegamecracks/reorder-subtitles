@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -297,15 +297,21 @@ class VideoBrowser:
         return format_changes(self.changes(destination_root))
 
 
-def format_changes(changes: Sequence[ChangedVideo]) -> str:
+def format_changes(
+    changes: Sequence[ChangedVideo],
+    *,
+    existing_destinations: Collection[Path] = (),
+) -> str:
     """Format changed videos for display and the save summary.
 
     :param changes: The changed videos in display order.
+    :param existing_destinations: Destinations that already exist on disk.
     :returns: The human-readable summary, or an empty string if none.
     """
     lines: list[str] = []
     for change in changes:
-        lines.append(f"{change.path} -> {change.destination}")
+        marker = " *" if change.destination in existing_destinations else ""
+        lines.append(f"{change.path} -> {change.destination}{marker}")
         lines.append("  subtitles (in order):")
         if change.kept:
             lines.extend(f"    {track_label(track)}" for track in change.kept)

@@ -815,8 +815,10 @@ class ReorderSubtitlesApp(App[str | None]):
 
     def _refresh_changes(self) -> None:
         """Render the current committed changes in the changes tab."""
+        changes = self.browser.changes(self._destination_root)
+        existing = {change.destination for change in changes if change.destination.exists()}
         self._changes_view().show_text(
-            format_changes(self.browser.changes(self._destination_root)),
+            format_changes(changes, existing_destinations=existing),
         )
 
     def on_input_changed(self, event: Input.Changed) -> None:
