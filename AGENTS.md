@@ -32,12 +32,13 @@ save-run outcomes that the README leaves out.
 
 ## Workflow
 
-When finishing a Python change, run `prek run -q --all-files` and
-`uv run pytest -q --tb=short`. Run `prek` before staging and committing too;
-hooks may rewrite files and abort the first commit. Run the integration suite
-with `uv run pytest -m integration --no-cov`; it requires `ffmpeg` and `ffprobe`
-on `PATH`. Run pytest commands sequentially; concurrent runs share `.coverage`
-and can corrupt coverage results.
+When finishing a Python change, run `uv run pytest -q --tb=short`. The installed
+pre-commit hooks already run during commit, so there is no need to run `prek`
+separately before committing. If hooks modify files during the commit, stage
+those changes and retry the commit. Run the integration suite with
+`uv run pytest -m integration --no-cov`; it requires `ffmpeg` and `ffprobe` on
+`PATH`. Run pytest commands sequentially; concurrent runs share `.coverage` and
+can corrupt coverage results.
 
 To drive the TUI, run `uv run reorder-subtitles` under herdr-core. Start the app
 with `hc run --bg ...`, inspect with `hc read <t>`, and send keys with
